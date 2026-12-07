@@ -1,0 +1,3776 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ink Bolt — medidor de área de manchas</title>
+<style>
+/* ==========================================================================
+   Tema e layout geral
+   Três colunas: lista de imagens | palco (canvas) | painel de controles
+   ========================================================================== */
+:root{
+  --bg:#0f1216; --panel:#161a21; --panel2:#1c212a; --line:#2a313c;
+  --tx:#e7ecf3; --dim:#8d97a8; --acc:#38bdf8; --acc2:#0ea5e9;
+  --ok:#22c55e; --warn:#f59e0b; --err:#ef4444;
+  --tool:#38bdf8; --roi:#22d3ee; --calib:#facc15;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{
+  background:var(--bg); color:var(--tx); overflow:hidden;
+  font:13px/1.45 "Segoe UI", Roboto, system-ui, -apple-system, sans-serif;
+  display:grid; grid-template-columns:262px minmax(0,1fr) 340px;
+}
+button,select,input{font:inherit;color:inherit}
+button{
+  background:var(--panel2); border:1px solid var(--line); color:var(--tx);
+  padding:6px 10px; border-radius:6px; cursor:pointer; transition:.13s;
+}
+button:hover{background:#252c38; border-color:#3a4351}
+button:active{transform:translateY(1px)}
+button.primary{background:var(--acc2); border-color:var(--acc2); color:#04121c; font-weight:600}
+button.primary:hover{background:var(--acc)}
+button.ghost{background:transparent}
+button.on{background:var(--acc2); border-color:var(--acc2); color:#04121c; font-weight:600}
+button:disabled{opacity:.4; cursor:not-allowed}
+input[type=number],input[type=text],select{
+  background:#0d1015; border:1px solid var(--line); border-radius:6px;
+  padding:5px 7px; width:100%;
+}
+input[type=range]{ width:100%; accent-color:var(--acc); height:18px; }
+label{user-select:none}
+
+/* ---------- barra lateral de imagens ---------- */
+#sidebar{
+  background:var(--panel); border-right:1px solid var(--line);
+  display:flex; flex-direction:column; min-height:0;
+}
+.brand{padding:12px 14px 10px; border-bottom:1px solid var(--line)}
+.brand h1{margin:0; font-size:14px; letter-spacing:.2px}
+.brand small{color:var(--dim); font-size:11px}
+.side-actions{display:flex; gap:6px; padding:10px 12px; border-bottom:1px solid var(--line); flex-wrap:wrap}
+.side-actions button{flex:1 1 auto}
+
+#imgList{list-style:none; margin:0; padding:6px; overflow-y:auto; flex:1; min-height:0}
+#imgList li{
+  display:flex; gap:9px; padding:7px; border-radius:7px; cursor:pointer;
+  border:1px solid transparent; align-items:center;
+}
+#imgList li:hover{background:var(--panel2)}
+#imgList li.active{background:#1e2a35; border-color:var(--acc2)}
+#imgList li .thumb{
+  width:64px; height:48px; border-radius:4px; background:#0a0d11 center/cover no-repeat;
+  flex:0 0 auto; border:1px solid var(--line);
+}
+#imgList li .meta{min-width:0; flex:1}
+#imgList li .nm{
+  font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+#imgList li .sub{font-size:10.5px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+#imgList li .dot{width:8px;height:8px;border-radius:50%;background:#3a4352;flex:0 0 auto}
+#imgList li .dot.done{background:var(--ok); box-shadow:0 0 6px #22c55e88}
+.side-foot{display:flex; flex-direction:column; gap:6px; padding:10px 12px; border-top:1px solid var(--line)}
+
+/* ---------- palco / canvas ---------- */
+#stage{position:relative; min-width:0; display:flex; flex-direction:column; background:#07090c}
+#toolbar{
+  display:flex; gap:6px; align-items:center; padding:7px 10px;
+  background:var(--panel); border-bottom:1px solid var(--line); flex-wrap:wrap;
+}
+#toolbar .sep{width:1px; height:20px; background:var(--line); margin:0 4px}
+#toolbar .grp{display:flex; gap:4px; align-items:center}
+#toolbar .grp span.lbl{color:var(--dim); font-size:11px; margin-right:2px}
+#canvasWrap{position:relative; flex:1; min-height:0}
+#canvas{position:absolute; inset:0; width:100%; height:100%; display:block; cursor:crosshair}
+#banner{
+  position:absolute; left:50%; top:12px; transform:translateX(-50%);
+  background:#3b2a05; color:#fde68a; border:1px solid #8a6a10;
+  padding:7px 13px; border-radius:999px; font-size:12px; display:none;
+  max-width:80%; text-align:center; z-index:5; box-shadow:0 4px 18px #000a;
+}
+#banner.err{background:#3b0a0a; border-color:#7f1d1d; color:#fecaca}
+#banner.ok{background:#052e16; border-color:#166534; color:#bbf7d0}
+#dropHint{
+  position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+  color:var(--dim); font-size:14px; text-align:center; pointer-events:none;
+  background:radial-gradient(circle at 50% 45%, #12171e, #07090c 70%);
+}
+#dropHint.hidden{display:none}
+#statusbar{
+  display:flex; gap:14px; align-items:center; padding:5px 10px;
+  background:var(--panel); border-top:1px solid var(--line);
+  font-size:11.5px; color:var(--dim); min-height:26px;
+}
+#statusbar b{color:var(--tx); font-weight:600}
+#statusbar .grow{flex:1}
+
+/* ---------- painel de controles ---------- */
+#panel{background:var(--panel); border-left:1px solid var(--line); overflow-y:auto; min-height:0}
+.sec{border-bottom:1px solid var(--line)}
+.sec > h2{
+  margin:0; padding:9px 12px; font-size:11px; text-transform:uppercase;
+  letter-spacing:.09em; color:var(--dim); font-weight:600;
+  display:flex; align-items:center; gap:7px; cursor:pointer;
+}
+.sec > h2 .badge{
+  background:#27303d; color:var(--tx); border-radius:999px;
+  padding:1px 7px; font-size:10px; letter-spacing:0; text-transform:none;
+}
+.sec .body{padding:0 12px 12px; display:flex; flex-direction:column; gap:9px}
+.sec.collapsed .body{display:none}
+.field{display:flex; flex-direction:column; gap:4px}
+.field > .lbl{font-size:11.5px; color:var(--dim); display:flex; justify-content:space-between; gap:8px}
+.field > .lbl b{color:var(--tx); font-variant-numeric:tabular-nums}
+.row{display:flex; gap:6px; align-items:center}
+.row > *{min-width:0}
+.hint{font-size:11px; color:var(--dim); line-height:1.35}
+.hint.warn{color:var(--warn)}
+.chk{display:flex; align-items:center; gap:7px; font-size:12px; cursor:pointer}
+.chk input{accent-color:var(--acc); width:15px; height:15px}
+.kv{display:grid; grid-template-columns:1fr auto; gap:3px 8px; font-size:12px}
+.kv .k{color:var(--dim)}
+.kv .v{font-variant-numeric:tabular-nums; text-align:right; font-weight:600}
+.kv .v.big{color:var(--acc); font-size:14px}
+.chips{display:flex; gap:4px; flex-wrap:wrap}
+.chips button{padding:4px 8px; font-size:11.5px}
+.sub{
+  font-size:11px; text-transform:uppercase; letter-spacing:.07em; color:var(--acc);
+  border-top:1px solid var(--line); padding-top:9px; margin-top:2px;
+}
+.sub span{text-transform:none; letter-spacing:0; color:var(--dim)}
+.regioes{display:flex; flex-direction:column; gap:4px}
+.regioes .it{
+  display:flex; align-items:center; gap:6px; font-size:11.5px;
+  background:#0d1015; border:1px solid var(--line); border-radius:5px; padding:3px 6px;
+}
+.regioes .it .op{font-weight:700; width:12px; text-align:center}
+.regioes .it.add .op{color:#22d3ee}
+.regioes .it.sub .op{color:#f87171}
+.regioes .it .dim{color:var(--dim); font-variant-numeric:tabular-nums}
+.regioes .it button{margin-left:auto; padding:1px 7px; font-size:11px}
+
+/* ---------- modal de ajuda ---------- */
+#help{
+  position:fixed; inset:0; background:#000a; display:none; align-items:center;
+  justify-content:center; z-index:50; backdrop-filter:blur(2px);
+}
+#help.open{display:flex}
+#help .box{
+  background:var(--panel); border:1px solid var(--line); border-radius:12px;
+  padding:20px 22px; max-width:620px; width:92%; max-height:84vh; overflow:auto;
+  box-shadow:0 24px 70px #000c;
+}
+#help h3{margin:0 0 4px; font-size:16px}
+#help p{margin:0 0 14px; color:var(--dim); font-size:12px}
+#help table{width:100%; border-collapse:collapse; font-size:12.5px; margin-bottom:14px}
+#help td{padding:5px 6px; border-bottom:1px solid var(--line); vertical-align:top}
+#help td:first-child{width:132px}
+kbd{
+  background:#0d1015; border:1px solid #39424f; border-bottom-width:2px;
+  border-radius:4px; padding:1px 6px; font:11.5px/1.5 ui-monospace,Consolas,monospace;
+  color:#cfe3f5; white-space:nowrap;
+}
+.spin{
+  display:inline-block; width:11px; height:11px; border:2px solid #ffffff33;
+  border-top-color:var(--acc); border-radius:50%; animation:sp .7s linear infinite;
+  vertical-align:-1px;
+}
+/* input de arquivo acessível mas invisível (display:none impediria alguns
+   navegadores/ferramentas de acionar o seletor) */
+.sr-only{
+  position:absolute; width:1px; height:1px; padding:0; margin:-1px;
+  overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0;
+}
+@keyframes sp{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<!-- ======================= BARRA LATERAL: LISTA DE IMAGENS ======================= -->
+<aside id="sidebar">
+  <div class="brand">
+    <h1>Ink Bolt · área de manchas</h1>
+    <small>marque a escala, ajuste a máscara, exporte</small>
+  </div>
+
+  <div class="side-actions">
+    <button id="btnAdd" class="primary" title="Selecionar arquivos de imagem (ou arraste para a área central)">+ Imagens</button>
+    <button id="btnSession" title="Carregar uma sessão salva (.json)">Abrir…</button>
+    <button id="btnHelp" title="Atalhos e instruções (H)">Ajuda</button>
+  </div>
+
+  <input type="file" id="fileInput" class="sr-only" multiple accept="image/*">
+  <input type="file" id="sessionInput" class="sr-only" accept=".json,application/json">
+
+  <ul id="imgList"></ul>
+
+  <div class="side-foot">
+    <button id="btnSave">Salvar sessão</button>
+    <div class="row">
+      <button id="btnCsv" style="flex:1">Exportar CSV</button>
+      <button id="btnPng" style="flex:1">Exportar contorno</button>
+    </div>
+  </div>
+</aside>
+
+<!-- ======================= PALCO ======================= -->
+<main id="stage">
+  <div id="toolbar">
+    <div class="grp">
+      <span class="lbl">Ferramenta</span>
+      <button id="tPan"   data-tool="pan"   title="Mover (Space / V)">Mover</button>
+      <button id="tRoi"   data-tool="roi"   title="Recorte retangular (R)">Recorte</button>
+      <button id="tLasso" data-tool="lasso" title="Laço livre (L) — clique nos vértices, duplo clique fecha">Laço</button>
+      <button id="tCalib" data-tool="calib" title="Escala (E)">Escala</button>
+      <button id="tBrush" data-tool="brush" title="Pincel (B)">Pincel</button>
+      <button id="tEraser" data-tool="eraser" title="Borracha (X)">Borracha</button>
+    </div>
+    <div class="sep"></div>
+    <div class="grp">
+      <span class="lbl">Ver</span>
+      <button id="vOrig"  data-view="orig" title="Foto original (1)">Original</button>
+      <button id="vGray"  data-view="gray" title="Cinza tratado (2)">Cinza</button>
+      <button id="vBin"   data-view="bin"  title="Binário (3)">Binário</button>
+      <button id="vOver"  data-view="over" title="Sobreposição (4)">Sobreposição</button>
+    </div>
+    <div class="sep"></div>
+    <div class="grp">
+      <button id="btnFit" title="Ajustar à janela (0)">Ajustar</button>
+      <button id="btn1x" title="Zoom 100%">1:1</button>
+    </div>
+  </div>
+
+  <div id="canvasWrap">
+    <canvas id="canvas"></canvas>
+    <div id="dropHint">Arraste imagens aqui<br><small>ou clique em “+ Imagens”</small></div>
+    <div id="banner"></div>
+  </div>
+
+  <div id="statusbar">
+    <span id="stImg">—</span>
+    <span id="stZoom">—</span>
+    <span id="stCursor"></span>
+    <span class="grow"></span>
+    <span id="stTip"></span>
+  </div>
+</main>
+
+<!-- ======================= PAINEL DE CONTROLES ======================= -->
+<aside id="panel">
+
+  <!-- ---------- Recorte ---------- -->
+  <section class="sec" id="secRoi">
+    <h2>1 · Regiões (+ e −)</h2>
+    <div class="body">
+      <div class="hint" id="roiInfo">Nenhuma região — desenhe a primeira para começar.</div>
+      <div class="row">
+        <button id="btnRoiStart" style="flex:1" title="Arraste para somar uma região (R)">+ Região</button>
+        <button id="btnRoiSub" title="Arraste para subtrair uma região (Alt + arrastar)">− Subtrair</button>
+      </div>
+      <div class="row">
+        <button id="btnLassoAdd" style="flex:1" title="Laço livre somando (L)">+ Laço</button>
+        <button id="btnLassoSub" title="Laço livre subtraindo (Alt + L)">− Laço</button>
+      </div>
+      <div class="row">
+        <button id="btnAmostraPos" style="flex:1" title="Caixa que ensina a COR que deve ser somada">Amostra + cor</button>
+        <button id="btnAmostraNeg" title="Caixa que ensina a cor a ignorar">Amostra − cor</button>
+      </div>
+      <div id="listaRegioes" class="regioes"></div>
+      <button id="btnRoiClear" class="ghost">Limpar todas as regiões</button>
+      <button id="btnRoiFull" class="ghost" title="Processa a foto inteira (lento em 18 MP)">Processar imagem inteira</button>
+      <button id="btnAtualizar" class="primary" title="Relê o recorte do arquivo e refaz a área — use se o cálculo parecer travado ou der erro">↻ Atualizar cálculo</button>
+      <div class="hint">Cada retângulo <b>soma</b> (+) ou <b>subtrai</b> (−) da área, como na ferramenta de área do Photoshop: segure <kbd>Alt</kbd> ao arrastar para subtrair. A área final é a união das somas menos as subtrações.</div>
+      <div class="hint"><b>Amostra + cor</b> / <b>Amostra − cor</b>: em vez de limitar a área, essas caixas <b>ensinam a cor</b> — a tinta vai numa, o fundo/sombra/trena na outra. Com as duas, a segmentação passa a ser por cor (invariante à luz) e o limiar vira “confiança mínima”.</div>
+    </div>
+  </section>
+
+  <!-- ---------- Tons de cinza ---------- -->
+  <section class="sec" id="secGray">
+    <h2>2 · Foto, cinza e contraste</h2>
+    <div class="body">
+      <div class="sub">Ajustes da foto <span>— antes do canal</span></div>
+      <div class="row">
+        <button id="btnCopiarFiltros" style="flex:1" title="Guarda o tratamento desta imagem">Copiar filtros</button>
+        <button id="btnColarFiltros" title="Aplica o tratamento copiado nesta imagem">Colar</button>
+        <button id="btnColarTodas" title="Aplica o tratamento copiado em todas as imagens carregadas">Todas</button>
+      </div>
+      <div class="hint" id="clipInfo">Nenhum filtro copiado.</div>
+      <div class="field">
+        <div class="lbl"><span>Brilho</span><b id="vBright">0</b></div>
+        <input type="range" id="adjBright" min="-100" max="100" step="1" value="0">
+      </div>
+      <div class="field">
+        <div class="lbl"><span>Contraste</span><b id="vContrast">0</b></div>
+        <input type="range" id="adjContrast" min="-100" max="100" step="1" value="0">
+      </div>
+      <div class="field">
+        <div class="lbl"><span>Saturação</span><b id="vSat">1,00</b></div>
+        <input type="range" id="adjSat" min="0" max="400" step="1" value="100">
+      </div>
+      <div class="field">
+        <div class="lbl"><span>Gama da foto</span><b id="vGamma">1,00</b></div>
+        <input type="range" id="adjGamma" min="20" max="300" step="5" value="100">
+      </div>
+      <div class="field">
+        <div class="lbl"><span>Temperatura</span><b id="vWarm">0</b></div>
+        <input type="range" id="adjWarm" min="-100" max="100" step="1" value="0">
+      </div>
+      <div class="field">
+        <div class="lbl"><span>Contraste local</span><b id="vLocal">0</b></div>
+        <input type="range" id="adjLocal" min="0" max="100" step="1" value="0">
+      </div>
+      <div class="field">
+        <div class="lbl"><span>Nivelar iluminação</span><b id="vFlat">0</b></div>
+        <input type="range" id="adjFlat" min="0" max="100" step="1" value="0">
+      </div>
+      <div class="field">
+        <div class="lbl"><span>Denoise (mediana por canal, 3 passes)</span><b id="vDenoise">0</b></div>
+        <input type="range" id="adjDenoise" min="0" max="300" step="1" value="0">
+      </div>
+      <div class="field">
+        <div class="lbl"><span>Nitidez / over-sharp</span><b id="vSharp">0</b></div>
+        <input type="range" id="adjSharp" min="0" max="100" step="1" value="0">
+      </div>
+      <button id="btnAdjReset" class="ghost">Zerar ajustes da foto</button>
+      <div class="hint">“Nivelar iluminação” remove o gradiente de sombra da bacia. O <b>denoise</b> apaga ruído de grão e de cor — até 100 é 1 passe, acima disso entra o 2º passe. O <b>over-sharp</b> realça borda e <b>altera a área</b> para mais ou para menos. Os dois valores vão para o CSV.</div>
+
+      <div class="sub">Canal de cinza</div>
+      <div class="field">
+        <div class="lbl"><span>Canal</span></div>
+        <select id="selChannel">
+          <option value="lum">Luminância (0,21 R + 0,72 G + 0,07 B)</option>
+          <option value="r">Vermelho</option>
+          <option value="g">Verde</option>
+          <option value="b">Azul</option>
+          <option value="mix">Mistura (média R,G,B)</option>
+          <option value="sat">Saturação — ignora a luz (bom para tinta colorida)</option>
+          <option value="rg">Croma vermelho R−G — ignora a luz</option>
+        </select>
+      </div>
+      <div class="field">
+        <div class="lbl"><span>Preset por tinta</span></div>
+        <div class="row">
+          <select id="selPreset" style="flex:1">
+            <option value="">— escolher —</option>
+            <option value="vermelho">Vermelho / magenta</option>
+            <option value="azul">Azul / ciano</option>
+            <option value="preto">Preto / escura</option>
+          </select>
+          <button id="btnPresetAll" title="Aplica este preset a todas as imagens carregadas">Todas</button>
+        </div>
+        <div class="hint" id="presetHint">Configuração de partida verificada para cada cor: canal, inversão, limiar e seleção por fragmentos.</div>
+      </div>
+      <div class="field">
+        <div class="lbl"><span>Estiramento — mínimo</span><b id="loVal">1%</b></div>
+        <input type="range" id="rngLo" min="0" max="99" step="1" value="1">
+      </div>
+      <div class="field">
+        <div class="lbl"><span>Estiramento — máximo</span><b id="hiVal">99%</b></div>
+        <input type="range" id="rngHi" min="0" max="99" step="1" value="99">
+      </div>
+      <div class="field">
+        <div class="lbl"><span>Gama</span><b id="gamVal">1,00</b></div>
+        <input type="range" id="rngGamma" min="20" max="300" step="5" value="100">
+      </div>
+      <div class="row">
+        <button id="btnInvertArea" class="primary" style="flex:1" title="Troca o que entra na conta: área clara ↔ área escura (tecla I)">Inverter área: OFF</button>
+      </div>
+      <label class="chk"><input type="checkbox" id="chkInvert"> Inverter (mesma coisa do botão acima)</label>
+    </div>
+  </section>
+
+  <!-- ---------- Binarização ---------- -->
+  <section class="sec" id="secBin">
+    <h2>3 · Binarização</h2>
+    <div class="body">
+      <label class="chk"><input type="checkbox" id="chkOtsu" checked> Limiar automático (Otsu)</label>
+      <div class="field">
+        <div class="lbl"><span>Limiar manual</span><b id="thrVal">—</b></div>
+        <input type="range" id="rngThr" min="0" max="255" step="1" value="128" disabled>
+      </div>
+      <div class="hint">Otsu é recalculado dentro do recorte. Desmarque para forçar um limiar fixo e comparar.</div>
+    </div>
+  </section>
+
+  <!-- ---------- Componentes e correções ---------- -->
+  <section class="sec" id="secComp">
+    <h2>4 · O que entra na conta</h2>
+    <div class="body">
+      <div class="field">
+        <div class="lbl"><span>Seleção inicial</span></div>
+        <select id="selMode">
+          <option value="largest">Maior componente</option>
+          <option value="area">Todos acima de N px²</option>
+        </select>
+      </div>
+      <div class="field" id="minAreaField" style="display:none">
+        <div class="lbl"><span>Área mínima por fragmento</span><b id="minAreaVal">200 px²</b></div>
+        <input type="range" id="rngMinArea" min="0" max="100" step="1" value="46">
+      </div>
+      <label class="chk"><input type="checkbox" id="chkFill"> Preencher buracos internos</label>
+      <div class="field">
+        <div class="lbl"><span>Histerese (folga do limiar)</span><b id="histVal">0</b></div>
+        <input type="range" id="rngHist" min="0" max="120" step="1" value="0">
+      </div>
+      <div class="hint">Para quando a cor pega só a <b>borda</b> e o miolo fica vazio: o limiar define as sementes, e a folga deixa a região crescer para o miolo mais fraco — sem dilatar nem inflar. Só entra componente que tem semente.</div>
+      <div class="field">
+        <div class="lbl"><span>Preencher fragmento (fechar borda)</span><b id="preenchVal">0</b></div>
+        <input type="range" id="rngPreencher" min="0" max="8" step="1" value="0">
+      </div>
+      <div class="hint">Use quando a cor pega a <b>borda</b> do fragmento mas não o miolo: dilata, preenche o que está cercado e volta. Comece em 1 e suba até o fragmento fechar — cada pixel de raio também engrossa a borda.</div>
+      <div class="field">
+        <div class="lbl"><span>Suavizar curva (cantos)</span><b id="smoothVal">0</b></div>
+        <input type="range" id="rngSmooth" min="0" max="4" step="1" value="0">
+      </div>
+      <div class="field">
+        <div class="lbl"><span>Simplificar curva (desenho)</span><b id="simpVal">1 px</b></div>
+        <input type="range" id="rngSimplify" min="0" max="6" step="1" value="1">
+      </div>
+      <div class="hint">Os dois mexem só no <b>desenho</b> — a área medida não muda. <b>Simplificar</b> reduz o número de vértices (perímetro encolhe um pouco); <b>suavizar</b> arredonda os cantos com Chaikin. Nenhum dos dois corrige entalhe na máscara.</div>
+      <div class="hint">Com a ferramenta <b>Mover</b> (V), clique sobre um fragmento para incluí-lo ou excluí-lo da conta. Pincel (B) e borracha (X) corrigem a máscara à mão.</div>
+      <div class="field">
+        <div class="lbl"><span>Tamanho do pincel/borracha</span><b id="brushVal">40 px</b></div>
+        <input type="range" id="rngBrush" min="2" max="300" step="1" value="40">
+      </div>
+      <div class="sub">Histórico de edições <span>— as 5 últimas</span></div>
+      <div id="listaHistorico" class="regioes"></div>
+      <div class="hint">Tecla <b>Z</b> desfaz uma edição por vez (até 60). O pincel pinta com <b>+</b>; segure <kbd>Alt</kbd> para borrar sem trocar de ferramenta — o selo ao lado do cursor mostra o modo.</div>
+      <div class="row">
+        <button id="btnUndo" style="flex:1" title="Ctrl+Z">Desfazer</button>
+        <button id="btnClearEdits" style="flex:1">Limpar edições</button>
+      </div>
+      <div class="hint" id="compInfo"></div>
+    </div>
+  </section>
+
+  <!-- ---------- Escala ---------- -->
+  <section class="sec" id="secCalib">
+    <h2>5 · Escala</h2>
+    <div class="body">
+      <div class="field">
+        <div class="lbl"><span>Distância real entre os 2 pontos (cm)</span></div>
+        <input type="number" id="inpCm" step="0.1" min="0.1" placeholder="ex.: 10">
+      </div>
+      <div class="row">
+        <button id="btnCalibStart" style="flex:1">Marcar 2 pontos</button>
+        <button id="btnCalibCopy" title="Copia pontos e escala da imagem anterior (mesma posição de câmera)">Copiar anterior</button>
+      </div>
+      <button id="btnCalibClear" class="ghost">Limpar escala desta imagem</button>
+      <div class="kv" style="margin-top:2px">
+        <span class="k">Escala</span><span class="v" id="outScale">—</span>
+        <span class="k">Distância medida</span><span class="v" id="outPxDist">—</span>
+      </div>
+      <div class="hint" id="calibHint">Clique em dois pontos sobre a trena e informe a distância entre eles.</div>
+    </div>
+  </section>
+
+  <!-- ---------- Resultados ---------- -->
+  <section class="sec" id="secResults">
+    <h2>6 · Resultados</h2>
+    <div class="body">
+      <div class="kv">
+        <span class="k">Área</span><span class="v big" id="outAreaCm">—</span>
+        <span class="k">Área em pixels</span><span class="v" id="outAreaPx">—</span>
+        <span class="k">Perímetro</span><span class="v" id="outPerim">—</span>
+        <span class="k">Diâmetro equivalente</span><span class="v" id="outDiam">—</span>
+        <span class="k">Fragmentos</span><span class="v" id="outFrag">—</span>
+        <span class="k">Limiar usado</span><span class="v" id="outThr">—</span>
+      </div>
+      <div class="field">
+        <div class="lbl"><span>Massa da gota (mg)</span></div>
+        <input type="number" id="inpMass" step="0.01" min="0" placeholder="opcional">
+      </div>
+      <div class="kv">
+        <span class="k">Densidade de área</span><span class="v big" id="outDensity">—</span>
+      </div>
+      <div class="hint warn" id="resHint"></div>
+    </div>
+  </section>
+
+  <!-- ---------- Física e tabela ---------- -->
+  <section class="sec" id="secFisica">
+    <h2>7 · Física (tensão superficial)</h2>
+    <div class="body">
+      <button id="btnMassas" class="ghost" title="CSV com duas colunas: nome do arquivo e massa em mg">Importar massas (CSV)</button>
+      <input type="file" id="fileMassas" accept=".csv,.txt" class="sr-only">
+      <div class="hint">O CSV deve ter duas colunas sem cabeçalho obrigatório: <code>nome_do_arquivo;massa_mg</code>. Aceita <code>;</code>, <code>,</code> ou tabulação, e vírgula ou ponto decimal.</div>
+      <div class="field">
+        <div class="lbl"><span>γ da tinta (mN/m)</span></div>
+        <input type="number" id="inpGamma" step="0.1" min="0" placeholder="medido na gota pendente">
+      </div>
+      <div class="field">
+        <div class="lbl"><span>γ da água (mN/m)</span></div>
+        <input type="number" id="inpGammaAgua" step="0.1" min="0" value="72.3">
+      </div>
+      <div class="field">
+        <div class="lbl"><span>Velocidade do barco U (cm/s)</span></div>
+        <input type="number" id="inpVel" step="0.01" min="0" placeholder="opcional">
+      </div>
+      <div class="field">
+        <div class="lbl"><span>Comprimento do barco ℓ (cm)</span></div>
+        <input type="number" id="inpComp" step="0.1" min="0" placeholder="ex.: 2">
+      </div>
+      <div class="field">
+        <div class="lbl"><span>D_s (m²/s)</span></div>
+        <input type="number" id="inpDs" step="0.00000001" min="0" value="0.001">
+      </div>
+      <div class="kv">
+        <span class="k">Δγ = γ_água − γ_tinta</span><span class="v big" id="outDeltaG">—</span>
+        <span class="k">Densidade de área</span><span class="v" id="outDens2">—</span>
+        <span class="k">Re = Uℓ/ν</span><span class="v" id="outRe">—</span>
+        <span class="k">Pe_s = U·L/D_s</span><span class="v" id="outPes">—</span>
+        <span class="k">δ ≈ L·Pe_s^(−1/2)</span><span class="v" id="outDelta">—</span>
+      </div>
+      <div class="hint">ν = 1,0×10⁻⁶ m²/s e L = ℓ/2. Δγ é o teto do gradiente disponível para a propulsão; δ é a espessura da camada onde o gradiente se confina (relatório, §3.5).</div>
+    </div>
+  </section>
+
+</aside>
+
+<!-- ======================= MODAL DE AJUDA ======================= -->
+<div id="help">
+  <div class="box">
+    <h3>Como usar</h3>
+    <p>Fluxo mínimo: <b>1)</b> desenhe o recorte sobre a mancha → <b>2)</b> escolha o canal e o contraste → <b>3)</b> ajuste o limiar → <b>4)</b> marque a escala → <b>5)</b> exporte.</p>
+
+    <table>
+      <tr><td><kbd>R</kbd></td><td>Recorte — arraste um retângulo sobre a mancha</td></tr>
+      <tr><td><kbd>E</kbd></td><td>Escala — clique 2 pontos na trena, depois digite os cm</td></tr>
+      <tr><td><kbd>B</kbd></td><td>Pincel — pintar máscara (adiciona tinta)</td></tr>
+      <tr><td><kbd>X</kbd></td><td>Borracha — apagar da máscara</td></tr>
+      <tr><td><kbd>V</kbd> / <kbd>Space</kbd></td><td>Mover / dar pan na imagem</td></tr>
+      <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Imagem anterior / próxima</td></tr>
+      <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></td><td>Original · Cinza · Binário · Sobreposição</td></tr>
+      <tr><td><kbd>0</kbd> / <kbd>F</kbd></td><td>Ajustar à janela / zoom 100%</td></tr>
+      <tr><td><kbd>+</kbd> <kbd>−</kbd> / roda</td><td>Zoom (a roda aproxima no cursor)</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>Desfazer última edição (pincel, borracha ou componente)</td></tr>
+      <tr><td><kbd>C</kbd></td><td>Atalho: copiar escala da imagem anterior</td></tr>
+      <tr><td><kbd>H</kbd> / <kbd>?</kbd></td><td>Esta ajuda</td></tr>
+      <tr><td>Campo em foco</td><td>Enquanto você digita num campo, os atalhos ficam suspensos. <kbd>Esc</kbd> ou <kbd>Enter</kbd> devolvem o foco à imagem.</td></tr>
+    </table>
+
+    <h3 style="font-size:13px;margin:0 0 6px">Detalhes que evitam erro</h3>
+    <table>
+      <tr><td>Laço livre</td><td>Tecla <b>L</b>: clique nos vértices do contorno; duplo clique (ou clique no primeiro ponto) fecha. Com <kbd>Alt</kbd> o laço <b>subtrai</b> em vez de somar.</td></tr>
+      <tr><td>Clique em componente</td><td>Com a ferramenta <b>Mover</b> (V), um clique simples sobre um fragmento o inclui ou exclui da conta. Clicar de novo desfaz. Arrastar com essa ferramenta apenas move a imagem.</td></tr>
+      <tr><td>Escala por imagem</td><td>Cada foto guarda a sua própria calibração. “Copiar anterior” replica pontos e cm — use quando a câmera não se moveu.</td></tr>
+      <tr><td>Perímetro</td><td>Somatório dos contornos de todos os fragmentos. Para um filme fragmentado ele é geométrico, não físico.</td></tr>
+      <tr><td>CSV</td><td>Separado por ponto e vírgula e com vírgula decimal — abre direto no Excel em português.</td></tr>
+      <tr><td>Sessão</td><td>O JSON guarda recortes, calibrações, parâmetros e as edições de máscara (em traços, não em bitmap — por isso o arquivo fica pequeno).</td></tr>
+    </table>
+
+    <div class="row" style="justify-content:flex-end">
+      <span class="hint" id="versaoApp" style="margin-right:auto"></span>
+      <button id="btnHelpClose" class="primary">Fechar</button>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+/* ============================================================================
+   MÓDULO 1 · CORE  —  análise pura, independente do DOM
+   ----------------------------------------------------------------------------
+   Nada aqui toca em canvas, document ou eventos. A entrada é sempre um "frame"
+   no formato {data: Uint8ClampedArray RGBA, width, height} — exatamente o que
+   um ImageData ou um frame de vídeo fornece. Isso permite reusar o mesmo
+   código por frame de vídeo sem mudança nenhuma.
+
+   Entrada de analyze(): frame + params
+   Saída: máscara, binário, cinza tratado, contornos e medições.
+   ============================================================================ */
+const Core = (function () {
+
+  /* ---------------------------------------------------------------- canais */
+  // Os quatro primeiros são os pedidos. Os dois últimos (sat, rg) são
+  // INVARIANTES À ILUMINAÇÃO: quando a bandeja tem sombra/gradiente, um
+  // limiar de intensidade pega a sombra junto; a saturação e o croma não,
+  // porque comparam canais entre si em vez de medir brilho.
+  const CHANNELS = {
+    lum: (r, g, b) => 0.2126 * r + 0.7152 * g + 0.0722 * b,
+    r: (r, g, b) => r,
+    g: (r, g, b) => g,
+    b: (r, g, b) => b,
+    mix: (r, g, b) => (r + g + b) / 3,
+    // saturação HSV: 0 em água/cinza, alto na tinta colorida
+    sat: (r, g, b) => {
+      const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+      const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+      return mx > 0 ? (255 * (mx - mn)) / mx : 0;
+    },
+    // croma vermelho (R - G) centrado em 128: tinta magenta fica high,
+    // água neutra fica em ~128, independente do brilho
+    rg: (r, g, b) => {
+      const v = 128 + (r - g);
+      return v < 0 ? 0 : v > 255 ? 255 : v;
+    }
+  };
+
+  /* ------------------------------------------------------- recorte do frame */
+  function clampRoi(roi, W, H) {
+    let x = Math.max(0, Math.floor(roi.x || 0));
+    let y = Math.max(0, Math.floor(roi.y || 0));
+    let w = Math.floor(roi.w || (W - x));
+    let h = Math.floor(roi.h || (H - y));
+    if (x > W - 1) x = W - 1;
+    if (y > H - 1) y = H - 1;
+    w = Math.max(1, Math.min(w, W - x));
+    h = Math.max(1, Math.min(h, H - y));
+    return { x, y, w, h };
+  }
+
+  /** Extrai o canal escolhido dentro do recorte, como Uint8Array w*h. */
+  function extractGray(frame, roi, channel) {
+    const { data, width } = frame;
+    const f = CHANNELS[channel] || CHANNELS.lum;
+    const w = roi.w, h = roi.h;
+    const out = new Uint8Array(w * h);
+    let o = 0;
+    for (let y = roi.y; y < roi.y + h; y++) {
+      let i = (y * width + roi.x) * 4;
+      for (let x = 0; x < w; x++) {
+        out[o++] = (f(data[i], data[i + 1], data[i + 2]) + 0.5) | 0;
+        i += 4;
+      }
+    }
+    return { gray: out, w, h };
+  }
+
+  /* ------------------------------------------------------------ histograma */
+  function histogram(g) {
+    const h = new Uint32Array(256);
+    for (let i = 0; i < g.length; i++) h[g[i]]++;
+    return h;
+  }
+
+  function percentileOf(h, total, p) {
+    if (total <= 0) return 0;
+    const alvo = (total * p) / 100;
+    let acc = 0;
+    for (let v = 0; v < 256; v++) {
+      acc += h[v];
+      if (acc >= alvo) return v;
+    }
+    return 255;
+  }
+
+  /** Estiramento de histograma (percentis) + gama + inversão, via LUT. */
+  function stretchGray(gray, p) {
+    // Limites do estiramento: 0..99 nos dois lados (v1.10.0). O clamp aqui é a
+    // última defesa: se o estado chegar cruzado (lo > hi) ou fora da faixa, o
+    // span ficaria negativo e a LUT degeneraria em imagem preta.
+    let lo = p.lo == null ? 0 : Math.max(0, Math.min(99, p.lo));
+    let hi = p.hi == null ? 99 : Math.max(0, Math.min(99, p.hi));
+    if (hi < lo) hi = lo;
+    const gamma = p.gamma == null ? 1 : p.gamma;
+    const invert = !!p.invert;
+
+    // hi nunca chega a 100 desde a 1.10.0; a condição fica para params antigos
+    if (lo <= 0 && hi >= 100 && Math.abs(gamma - 1) < 1e-6 && !invert) {
+      return gray; // nada a fazer: devolve o mesmo buffer
+    }
+
+    const h = histogram(gray);
+    const total = gray.length;
+    const vLo = percentileOf(h, total, lo);
+    const vHi = percentileOf(h, total, hi);
+    const span = Math.max(1, vHi - vLo);
+
+    const lut = new Uint8Array(256);
+    const invG = 1 / gamma;
+    for (let v = 0; v < 256; v++) {
+      let t = (v - vLo) / span;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      if (invG !== 1) t = Math.pow(t, invG);
+      let o = (t * 255 + 0.5) | 0;
+      lut[v] = invert ? 255 - o : o;
+    }
+
+    const out = new Uint8Array(total);
+    for (let i = 0; i < total; i++) out[i] = lut[gray[i]];
+    return out;
+  }
+
+  /* ------------------------------------------------------------------ Otsu */
+  /** Devolve o limiar que maximiza a variância entre classes. */
+  function otsu(h, total) {
+    if (!total) return 128;
+    let soma = 0;
+    for (let v = 0; v < 256; v++) soma += v * h[v];
+    let somaB = 0, wB = 0, melhor = 0, limiar = 128;
+    for (let t = 0; t < 256; t++) {
+      wB += h[t];
+      if (wB === 0) continue;
+      const wF = total - wB;
+      if (wF === 0) break;
+      somaB += t * h[t];
+      const mB = somaB / wB;
+      const mF = (soma - somaB) / wF;
+      const entre = wB * wF * (mB - mF) * (mB - mF);
+      if (entre > melhor) { melhor = entre; limiar = t; }
+    }
+    return limiar;
+  }
+
+  /** Binário: 1 onde gray > limiar. */
+  function binarize(gray, thr) {
+    const out = new Uint8Array(gray.length);
+    for (let i = 0; i < gray.length; i++) out[i] = gray[i] > thr ? 1 : 0;
+    return out;
+  }
+
+  /* ------------------------------------------- componentes conexos (8-viz.) */
+  /**
+   * Etiquetagem em duas passagens com Union-Find.
+   * Retorna rótulos compactos (1..count), áreas e o primeiro pixel de cada
+   * componente — usado depois para achar o ponto inicial do contorno.
+   */
+  function labelComponents(bin, w, h) {
+    const N = w * h;
+    const labels = new Int32Array(N);
+    const parent = [0];
+    let next = 1;
+
+    const find = (a) => {
+      let r = a;
+      while (parent[r] !== r) r = parent[r];
+      while (parent[a] !== r) { const n = parent[a]; parent[a] = r; a = n; }
+      return r;
+    };
+    const union = (a, b) => {
+      a = find(a); b = find(b);
+      if (a !== b) { if (a < b) parent[b] = a; else parent[a] = b; }
+    };
+
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const i = row + x;
+        if (!bin[i]) continue;
+        // só os 4 vizinhos já visitados (O, NO, N, NE) cobrem 8-conectividade
+        const a = x > 0 ? labels[i - 1] : 0;
+        const b = (x > 0 && y > 0) ? labels[i - w - 1] : 0;
+        const c = y > 0 ? labels[i - w] : 0;
+        const d = (x < w - 1 && y > 0) ? labels[i - w + 1] : 0;
+        let best = 0;
+        if (a) best = a;
+        if (b && (!best || b < best)) best = b;
+        if (c && (!best || c < best)) best = c;
+        if (d && (!best || d < best)) best = d;
+        if (!best) { best = next; parent[next] = next; next++; }
+        else {
+          if (a && a !== best) union(best, a);
+          if (b && b !== best) union(best, b);
+          if (c && c !== best) union(best, c);
+          if (d && d !== best) union(best, d);
+        }
+        labels[i] = best;
+      }
+    }
+
+    const remap = new Int32Array(next);
+    let count = 0;
+    for (let i = 1; i < next; i++) {
+      const r = find(i);
+      if (remap[r] === 0) remap[r] = ++count;
+    }
+
+    const areas = new Int32Array(count + 1);
+    const firstX = new Int32Array(count + 1).fill(-1);
+    const firstY = new Int32Array(count + 1).fill(-1);
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const i = row + x;
+        const l = labels[i];
+        if (!l) continue;
+        const k = remap[find(l)];
+        labels[i] = k;
+        areas[k]++;
+        if (firstX[k] < 0) { firstX[k] = x; firstY[k] = y; }
+      }
+    }
+    return { labels, count, areas, firstX, firstY, w, h };
+  }
+
+  /* ----------------------------------------------------- pincel e borracha */
+  function stampDisc(mask, w, h, cx, cy, r, val) {
+    const r2 = r * r;
+    const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(w - 1, Math.ceil(cx + r));
+    const y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(h - 1, Math.ceil(cy + r));
+    for (let y = y0; y <= y1; y++) {
+      const dy = y - cy;
+      for (let x = x0; x <= x1; x++) {
+        const dx = x - cx;
+        if (dx * dx + dy * dy <= r2) mask[y * w + x] = val;
+      }
+    }
+  }
+
+  /**
+   * Aplica os traços de pincel/borracha direto na máscara.
+   * Os traços são guardados em coordenadas da IMAGEM (não do recorte), então
+   * continuam válidos se o recorte mudar depois.
+   */
+  function applyStrokes(mask, w, h, roi, strokes) {
+    for (const s of strokes) {
+      const val = s.tool === 'eraser' ? 0 : 1;
+      const r = Math.max(1, (s.size || 20) / 2);
+      let px = null, py = null;
+      for (const pt of s.pts) {
+        const x = pt[0] - roi.x, y = pt[1] - roi.y;
+        if (px !== null) {
+          const d = Math.hypot(x - px, y - py);
+          const n = Math.max(1, Math.ceil(d / Math.max(1, r * 0.5)));
+          for (let k = 1; k <= n; k++) {
+            stampDisc(mask, w, h, px + (x - px) * k / n, py + (y - py) * k / n, r, val);
+          }
+        } else {
+          stampDisc(mask, w, h, x, y, r, val);
+        }
+        px = x; py = y;
+      }
+    }
+  }
+
+  /* --------------------------------------------------------- buracos internos */
+  /** Marca como fundo tudo alcançável pela borda; o resto é buraco → preenche. */
+  /* --------- filtros morfológicos (usados para RECONSTRUIR fragmento) ------ */
+  /** Min (erode) ou máx (dilate) separável — janela quadrada de lado 2r+1.
+   *  Horizontal + vertical: O(r) por pixel em vez de O(r²). */
+  function filtroMinMax(src, w, h, r, maximo) {
+    const tmp = new Uint8Array(w * h);
+    const out = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      const base = y * w;
+      for (let x = 0; x < w; x++) {
+        const x0 = x - r < 0 ? 0 : x - r;
+        const x1 = x + r >= w ? w - 1 : x + r;
+        let v = src[base + x0];
+        for (let k = x0 + 1; k <= x1; k++) {
+          const s = src[base + k];
+          if (maximo ? s > v : s < v) v = s;
+        }
+        tmp[base + x] = v;
+      }
+    }
+    for (let x = 0; x < w; x++) {
+      for (let y = 0; y < h; y++) {
+        const y0 = y - r < 0 ? 0 : y - r;
+        const y1 = y + r >= h ? h - 1 : y + r;
+        let v = tmp[y0 * w + x];
+        for (let k = y0 + 1; k <= y1; k++) {
+          const s = tmp[k * w + x];
+          if (maximo ? s > v : s < v) v = s;
+        }
+        out[y * w + x] = v;
+      }
+    }
+    return out;
+  }
+  const dilatar = (m, w, h, r) => filtroMinMax(m, w, h, r, true);
+  const erodir = (m, w, h, r) => filtroMinMax(m, w, h, r, false);
+
+  /**
+   * Reconstrói o fragmento a partir da BORDA.
+   *
+   * A segmentação por cor costuma acertar o contorno e falhar no miolo (o
+   * centro do fragmento tem outro tom). Receita:
+   *   1. dilatar r px → fecha as falhas da borda (senão o preenchimento vaza)
+   *   2. preencher buracos internos (flood do fundo a partir da moldura)
+   *   3. erodir r px → devolve o tamanho aproximado
+   *   4. unir com a máscara original → nunca remove tinta já detectada
+   *
+   * Diferente de fechamento puro: o passo 2 só preenche o que está CERCADO
+   * pela borda. A área cresce (é o miolo entrando na conta) — use o menor raio
+   * que feche a borda.
+   */
+  function fecharEPreencher(mask, w, h, r) {
+    if (r <= 0) return mask;
+    const D = dilatar(mask, w, h, r);
+    const P = fillHoles(D, w, h);
+    const E = erodir(P, w, h, r);
+    for (let i = 0; i < E.length; i++) if (mask[i]) E[i] = 1;
+    return E;
+  }
+
+  function fillHoles(mask, w, h) {
+    const vis = new Uint8Array(w * h);
+    const stack = [];
+    const push = (i) => { if (!mask[i] && !vis[i]) { vis[i] = 1; stack.push(i); } };
+    for (let x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
+    for (let y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
+    while (stack.length) {
+      const i = stack.pop();
+      const x = i % w, y = (i - x) / w;
+      if (x > 0) push(i - 1);
+      if (x < w - 1) push(i + 1);
+      if (y > 0) push(i - w);
+      if (y < h - 1) push(i + w);
+    }
+    const out = new Uint8Array(mask);      // cópia
+    for (let i = 0; i < mask.length; i++) if (!mask[i] && !vis[i]) out[i] = 1;
+    return out;
+  }
+
+  /* --------------------------------------------------------------- contornos */
+  const DIRS = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
+
+  function dirIndexOf(dx, dy) {
+    for (let i = 0; i < 8; i++) if (DIRS[i][0] === dx && DIRS[i][1] === dy) return i;
+    return 0;
+  }
+
+  /**
+   * Rastreamento de contorno por vizinhança de Moore, sobre centros de pixel.
+   * Devolve a poligonal fechada como array achatado [x0,y0,x1,y1,...].
+   *
+   * Termina ao VOLTAR ao pixel inicial. O limite de passos é proporcional à
+   * área do componente (o perímetro de uma região de área A é no máximo ~4A),
+   * o que garante o fim mesmo em casos degenerados — sem isso, formas
+   * irregulares podiam girar em falso até o teto e gerar polígonos gigantes.
+   */
+  function traceBoundary(mask, w, h, sx, sy, area) {
+    const inside = (x, y) => x >= 0 && y >= 0 && x < w && y < h && mask[y * w + x] === 1;
+    const pts = [sx, sy];
+    let cx = sx, cy = sy;
+    let bx = sx - 1, by = sy;              // de onde "viemos" (fora da mancha)
+    const maxSteps = Math.min((area || 1024) * 8 + 128, 2000000);
+    let steps = 0;
+
+    while (steps++ < maxSteps) {
+      const bdir = dirIndexOf(bx - cx, by - cy);
+      let moved = false;
+      for (let k = 1; k <= 8; k++) {
+        const d = (bdir + k) % 8;
+        const nx = cx + DIRS[d][0], ny = cy + DIRS[d][1];
+        if (inside(nx, ny)) {
+          const pd = (bdir + k - 1 + 8) % 8;
+          bx = cx + DIRS[pd][0]; by = cy + DIRS[pd][1];
+          cx = nx; cy = ny; moved = true; break;
+        }
+      }
+      if (!moved) break;                                   // pixel isolado
+      if (cx === sx && cy === sy) break;                   // fechou o contorno
+      pts.push(cx, cy);
+    }
+    return pts;
+  }
+
+  /** Ramer–Douglas–Peucker sobre poligonal aberta (flat). */
+  function rdp(pts, eps) {
+    const n = pts.length / 2;
+    if (n < 3) return pts;
+    const keep = new Uint8Array(n);
+    keep[0] = 1; keep[n - 1] = 1;
+    const stack = [[0, n - 1]];
+    while (stack.length) {
+      const [i, j] = stack.pop();
+      if (j - i < 2) continue;
+      const x1 = pts[2 * i], y1 = pts[2 * i + 1];
+      const x2 = pts[2 * j], y2 = pts[2 * j + 1];
+      const dx = x2 - x1, dy = y2 - y1;
+      const len2 = dx * dx + dy * dy;
+      let maxD = -1, idx = -1;
+      for (let k = i + 1; k < j; k++) {
+        const px = pts[2 * k], py = pts[2 * k + 1];
+        let d;
+        if (len2 === 0) d = Math.hypot(px - x1, py - y1);
+        else {
+          const t = ((px - x1) * dx + (py - y1) * dy) / len2;
+          d = Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+        }
+        if (d > maxD) { maxD = d; idx = k; }
+      }
+      if (maxD > eps && idx > 0) { keep[idx] = 1; stack.push([i, idx], [idx, j]); }
+    }
+    const out = [];
+    for (let i = 0; i < n; i++) if (keep[i]) out.push(pts[2 * i], pts[2 * i + 1]);
+    return out;
+  }
+
+  /** RDP numa poligonal fechada: divide no ponto mais distante do início. */
+  function rdpClosed(pts, eps) {
+    const n = pts.length / 2;
+    if (n < 5) return pts;
+    // poligonais absurdamente longas: subamostra antes de simplificar
+    if (n > 60000) {
+      const passo = Math.ceil(n / 60000);
+      const reduzido = [];
+      for (let i = 0; i < n; i += passo) reduzido.push(pts[2 * i], pts[2 * i + 1]);
+      pts = reduzido;
+    }
+    const m = pts.length / 2;
+    let far = 0, fd = -1;
+    for (let i = 1; i < m; i++) {
+      const d = (pts[2 * i] - pts[0]) ** 2 + (pts[2 * i + 1] - pts[1]) ** 2;
+      if (d > fd) { fd = d; far = i; }
+    }
+    const a = rdp(pts.slice(0, (far + 1) * 2), eps);
+    const b = rdp(pts.slice(far * 2), eps);
+    return a.concat(b.slice(2));
+  }
+
+  function polyLength(pts) {
+    let s = 0;
+    for (let i = 2; i < pts.length; i += 2) {
+      s += Math.hypot(pts[i] - pts[i - 2], pts[i + 1] - pts[i - 1]);
+    }
+    // fecha o polígono
+    const n = pts.length;
+    if (n >= 4) s += Math.hypot(pts[0] - pts[n - 2], pts[1] - pts[n - 1]);
+    return s;
+  }
+
+  /**
+   * Chaikin (corte de cantos) para polígono FECHADO. Cada iteração substitui
+   * cada vértice por dois pontos a 1/4 e 3/4 da aresta — o contorno fica
+   * arredondado sem sair da vizinhança do original.
+   *
+   * Usado só no DESENHO: não mexe na máscara, então não altera a área medida.
+   */
+  function chaikinClosed(pts, iters) {
+    let p = pts.slice();
+    for (let it = 0; it < iters; it++) {
+      const n = p.length / 2;
+      if (n < 4) break;
+      const q = new Float64Array(n * 4);
+      let o = 0;
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        const x1 = p[2 * i], y1 = p[2 * i + 1];
+        const x2 = p[2 * j], y2 = p[2 * j + 1];
+        q[o++] = x1 + 0.25 * (x2 - x1);
+        q[o++] = y1 + 0.25 * (y2 - y1);
+        q[o++] = x1 + 0.75 * (x2 - x1);
+        q[o++] = y1 + 0.75 * (y2 - y1);
+      }
+      p = q;
+    }
+    return p;
+  }
+
+  function contoursOf(mask, L, eps, suav) {
+    const out = [];
+    for (let k = 1; k <= L.count; k++) {
+      if (L.areas[k] === 0 || L.firstX[k] < 0) continue;
+      const area = L.areas[k];
+      let pts = traceBoundary(mask, L.w, L.h, L.firstX[k], L.firstY[k], area);
+      // sanidade: um contorno não pode ter mais pontos do que isso
+      if (pts.length / 2 > 4 * area + 128) continue;
+      if (pts.length >= 8) pts = rdpClosed(pts, eps);
+      // suavização do traçado (não altera a área — ela vem de L.areas).
+      // Chaikin QUADRUPLICA os pontos por iteração; o RDP seguinte remove os
+      // que ficaram colineares, senão 4 iterações dariam ~87 mil vértices.
+      if (suav > 0 && pts.length >= 6) {
+        pts = rdpClosed(chaikinClosed(pts, suav), 0.6);
+      }
+      if (pts.length < 4) continue;
+      out.push({ label: k, pts, area });
+    }
+    return out;
+  }
+
+  /* ===================================================== ajustes da foto ===
+     Aplicados no RGB, ANTES de extrair o canal de cinza. Servem para compensar
+     iluminação irregular — que é o problema número um das fotos do experimento.
+     ------------------------------------------------------------------------ */
+  const ADJ_PADRAO = { bright: 0, contrast: 0, sat: 1, gamma: 1, warm: 0, local: 0, flat: 0, denoise: 0, sharp: 0 };
+
+  function adjAtivo(a) {
+    if (!a) return false;
+    return (a.bright || 0) !== 0 || (a.contrast || 0) !== 0 ||
+      Math.abs((a.sat == null ? 1 : a.sat) - 1) > 1e-3 ||
+      Math.abs((a.gamma == null ? 1 : a.gamma) - 1) > 1e-3 ||
+      (a.warm || 0) !== 0 || (a.local || 0) > 0 || (a.flat || 0) > 0 ||
+      (a.denoise || 0) > 0 || (a.sharp || 0) > 0;
+  }
+
+  /** Imagem integral (soma acumulada) para média de caixa em O(1) por pixel. */
+  function integralDe(a, w, h) {
+    const ii = new Float64Array((w + 1) * (h + 1));
+    for (let y = 0; y < h; y++) {
+      let soma = 0;
+      const linha = (y + 1) * (w + 1), anterior = y * (w + 1);
+      for (let x = 0; x < w; x++) {
+        soma += a[y * w + x];
+        ii[linha + x + 1] = ii[anterior + x + 1] + soma;
+      }
+    }
+    return ii;
+  }
+
+  function mediaCaixa(ii, w, h, r, x, y) {
+    const x0 = x - r < 0 ? 0 : x - r;
+    const y0 = y - r < 0 ? 0 : y - r;
+    const x1 = x + r >= w ? w - 1 : x + r;
+    const y1 = y + r >= h ? h - 1 : y + r;
+    const W = w + 1;
+    const soma = ii[(y1 + 1) * W + (x1 + 1)] - ii[y0 * W + (x1 + 1)] -
+                 ii[(y1 + 1) * W + x0] + ii[y0 * W + x0];
+    return soma / ((x1 - x0 + 1) * (y1 - y0 + 1));
+  }
+
+  /** Mediana 3×3 de um plano (inserção em 9 valores — rápido o bastante). */
+  function mediana3(L, w, h) {
+    const out = new Uint8ClampedArray(L.length);
+    const a = new Float32Array(9);
+    for (let y = 0; y < h; y++) {
+      const y0 = y > 0 ? y - 1 : 0, y1 = y < h - 1 ? y + 1 : h - 1;
+      for (let x = 0; x < w; x++) {
+        const x0 = x > 0 ? x - 1 : 0, x1 = x < w - 1 ? x + 1 : w - 1;
+        let k = 0;
+        for (let yy = y0; yy <= y1; yy++) {
+          const base = yy * w;
+          for (let xx = x0; xx <= x1; xx++) a[k++] = L[base + xx];
+        }
+        for (let i = 1; i < k; i++) {
+          const v = a[i];
+          let j = i - 1;
+          while (j >= 0 && a[j] > v) { a[j + 1] = a[j]; j--; }
+          a[j + 1] = v;
+        }
+        out[y * w + x] = a[k >> 1];
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Aplica os ajustes fotográficos e devolve um novo buffer RGBA.
+   * `flat` nivela a iluminação (subtrai o componente de baixa frequência);
+   * `local` é contraste local (unsharp). Ambos usam a luminância da própria
+   * imagem como referência, então não dependem de um padrão externo.
+   */
+  function applyPhotoAdj(data, w, h, adj) {
+    const out = new Uint8ClampedArray(data.length);
+    const N = w * h;
+    const brilho = 1 + (adj.bright || 0) / 100;
+    const contraste = 1 + (adj.contrast || 0) / 100;
+    const sat = adj.sat == null ? 1 : adj.sat;
+    const gama = adj.gamma == null ? 1 : adj.gamma;
+    const quente = (adj.warm || 0) * 0.6;
+    const kLocal = ((adj.local || 0) / 100) * 1.5;
+    const kFlat = (adj.flat || 0) / 100;
+    const dn = adj.denoise || 0;                 // 0..200
+    const kSharp = ((adj.sharp || 0) / 100) * 3;
+
+    let L = null, ii = null, mediaGlobal = 128;
+    if (kLocal > 0 || kFlat > 0 || kSharp > 0) {
+      L = new Float32Array(N);
+      let soma = 0;
+      for (let i = 0, p = 0; i < N; i++, p += 4) {
+        const v = 0.2126 * data[p] + 0.7152 * data[p + 1] + 0.0722 * data[p + 2];
+        L[i] = v; soma += v;
+      }
+      ii = integralDe(L, w, h);
+      mediaGlobal = soma / N;
+    }
+
+    /* ---- denoise: mediana 3×3 em CADA canal, em 1 a 3 passes --------------
+       Antes era só na luminância, o que quase não mexia no canal de SATURAÇÃO
+       — justamente o usado nas tintas coloridas. Ruído de cor precisa de
+       mediana por canal, e força precisa de passes encadeados.
+       0..100 → 1 passe | 100..200 → 2 passes | 200..300 → 3 passes
+       (a mistura interpola entre o passe k e o passe k+1, sem salto)       */
+    let finR = null, finG = null, finB = null;
+    if (dn > 0) {
+      const misturar = (a, b, t) => {
+        const o = new Uint8ClampedArray(a.length);
+        for (let i = 0; i < a.length; i++) o[i] = a[i] + (b[i] - a[i]) * t;
+        return o;
+      };
+      const encadear = (base, n) => { let a = base; for (let i = 0; i < n; i++) a = mediana3(a, w, h); return a; };
+      let k = Math.min(3, Math.floor(dn / 100));
+      let t = (dn - k * 100) / 100;
+      if (t <= 0 && k > 0) { k -= 1; t = 1; }      // dn=100,200,300 → passe cheio
+
+      const R = new Uint8ClampedArray(N), G = new Uint8ClampedArray(N), B = new Uint8ClampedArray(N);
+      for (let i = 0, p = 0; i < N; i++, p += 4) { R[i] = data[p]; G[i] = data[p + 1]; B[i] = data[p + 2]; }
+      const passo = (base) => {
+        const p1 = encadear(base, k);
+        if (t <= 0) return p1;
+        return misturar(p1, mediana3(p1, w, h), t);
+      };
+      finR = passo(R); finG = passo(G); finB = passo(B);
+    }
+
+    const rFlat = Math.max(8, Math.round(Math.max(w, h) / 8));
+    const rLocal = Math.max(3, Math.round(Math.max(w, h) / 60));
+    const rSharp = Math.max(2, Math.round(Math.max(w, h) / 150));
+    const invG = 1 / gama;
+
+    let i = 0, p = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++, i++, p += 4) {
+        let r = data[p], g = data[p + 1], b = data[p + 2];
+
+        // 1) denoise: delta da mediana por canal (ruído de grão e de cor)
+        if (finR) {
+          r += finR[i] - data[p];
+          g += finG[i] - data[p + 1];
+          b += finB[i] - data[p + 2];
+        }
+        if (kFlat > 0) {
+          const desvio = mediaCaixa(ii, w, h, rFlat, x, y) - mediaGlobal;
+          r -= kFlat * desvio; g -= kFlat * desvio; b -= kFlat * desvio;
+        }
+        if (kLocal > 0) {
+          const detalhe = L[i] - mediaCaixa(ii, w, h, rLocal, x, y);
+          r += kLocal * detalhe; g += kLocal * detalhe; b += kLocal * detalhe;
+        }
+
+        r *= brilho; g *= brilho; b *= brilho;
+        r = (r - 128) * contraste + 128;
+        g = (g - 128) * contraste + 128;
+        b = (b - 128) * contraste + 128;
+        r += quente; b -= quente;
+
+        if (sat !== 1) {
+          const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          r = lum + (r - lum) * sat;
+          g = lum + (g - lum) * sat;
+          b = lum + (b - lum) * sat;
+        }
+        if (invG !== 1) {
+          r = 255 * Math.pow(clamp255(r) / 255, invG);
+          g = 255 * Math.pow(clamp255(g) / 255, invG);
+          b = 255 * Math.pow(clamp255(b) / 255, invG);
+        }
+        // nitidez por último: realça alta frequência e cria halo (é o "over-sharpening")
+        if (kSharp > 0) {
+          const alta = L[i] - mediaCaixa(ii, w, h, rSharp, x, y);
+          r += kSharp * alta; g += kSharp * alta; b += kSharp * alta;
+        }
+        out[p] = r; out[p + 1] = g; out[p + 2] = b; out[p + 3] = data[p + 3];
+      }
+    }
+    return out;
+  }
+
+  function clamp255(v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
+
+  /* ============================================================ regiões ===
+     Várias regiões, cada uma somando (+) ou subtraindo (−), como a ferramenta
+     de área do Photoshop. A área final = (união das +) menos (união das −).
+     ------------------------------------------------------------------------ */
+  function normalizarRegioes(p, ox, oy, FW, FH) {
+    let regs = p.regions;
+    if (!regs && p.roi) regs = [{ x: p.roi.x, y: p.roi.y, w: p.roi.w, h: p.roi.h, op: 'add' }];
+    if (!regs || !regs.length) regs = [{ x: ox, y: oy, w: FW, h: FH, op: 'add' }];
+    return regs;
+  }
+
+  /** Retângulo envolvente de uma região (aceita retângulo ou polígono). */
+  function limitesDe(r) {
+    if (r.type === 'poly' && r.pts && r.pts.length >= 6) {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let k = 0; k < r.pts.length; k += 2) {
+        if (r.pts[k] < x0) x0 = r.pts[k];
+        if (r.pts[k] > x1) x1 = r.pts[k];
+        if (r.pts[k + 1] < y0) y0 = r.pts[k + 1];
+        if (r.pts[k + 1] > y1) y1 = r.pts[k + 1];
+      }
+      return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    }
+    return { x: r.x, y: r.y, w: r.w, h: r.h };
+  }
+
+  /**
+   * Caixa envolvente das regiões de soma, em coordenadas do buffer.
+   *
+   * IMPORTANTE: usa floor/ceil (e não round/clampRoi) porque a MESMA conta é
+   * feita do lado da aplicação, em bboxDe(). Se as duas divergirem em 1 px, o
+   * buffer ajustado da foto fica maior que a máscara e `ImageData.set()` lança
+   * "offset is out of bounds". Uma única fórmula para os dois lados.
+   */
+  function bboxDeAdicoes(regs, ox, oy, FW, FH) {
+    // regiões de ÁREA (sem role) mandam; se não houver nenhuma, o recorte é a
+    // caixa das amostras — assim uma única caixa de amostra já funciona.
+    const areas = regs.filter(r => !r.role);
+    const alvo = areas.length ? areas.filter(r => r.op !== 'sub') : regs.filter(r => r.role);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const r of alvo) {
+      const b = limitesDe(r);
+      if (b.x < x0) x0 = b.x;
+      if (b.y < y0) y0 = b.y;
+      if (b.x + b.w > x1) x1 = b.x + b.w;
+      if (b.y + b.h > y1) y1 = b.y + b.h;
+    }
+    if (!isFinite(x0)) return { x: 0, y: 0, w: FW, h: FH };
+
+    const bx0 = Math.floor(x0) - ox, by0 = Math.floor(y0) - oy;
+    const bx1 = Math.ceil(x1) - ox, by1 = Math.ceil(y1) - oy;
+    const rx = Math.max(0, Math.min(FW - 1, bx0));
+    const ry = Math.max(0, Math.min(FH - 1, by0));
+    const rw = Math.max(1, Math.min(FW - rx, bx1 - bx0));
+    const rh = Math.max(1, Math.min(FH - ry, by1 - by0));
+    return { x: rx, y: ry, w: rw, h: rh };
+  }
+
+  /**
+   * Pinta um polígono na máscara pelo método de varredura (regra par-ímpar).
+   * Uma passada por linha; dentro de cada linha, preenche os vãos entre pares
+   * de cruzamentos. É o que permite laço livre com custo proporcional à área.
+   */
+  function pintarPoligono(m, w, h, pts, val, roiX, roiY) {
+    const n = pts.length / 2;
+    if (n < 3) return;
+    const px = new Float64Array(n), py = new Float64Array(n);
+    let yTop = Infinity, yBot = -Infinity;
+    for (let k = 0; k < n; k++) {
+      px[k] = pts[2 * k] - roiX;
+      py[k] = pts[2 * k + 1] - roiY;
+      if (py[k] < yTop) yTop = py[k];
+      if (py[k] > yBot) yBot = py[k];
+    }
+    const y0 = Math.max(0, Math.ceil(yTop)), y1 = Math.min(h - 1, Math.floor(yBot));
+    const xs = [];
+    for (let y = y0; y <= y1; y++) {
+      xs.length = 0;
+      const yc = y + 0.5;
+      for (let k = 0; k < n; k++) {
+        const k2 = (k + 1) % n;
+        const ay = py[k], by = py[k2];
+        // conta a aresta só se ela cruza esta linha (semiaberta evita duplicar vértice)
+        if ((ay <= yc && by > yc) || (by <= yc && ay > yc)) {
+          xs.push(px[k] + ((yc - ay) / (by - ay)) * (px[k2] - px[k]));
+        }
+      }
+      if (xs.length < 2) continue;
+      xs.sort((a, b) => a - b);
+      const linha = y * w;
+      for (let k = 0; k + 1 < xs.length; k += 2) {
+        const xa = Math.max(0, Math.ceil(xs[k]));
+        const xb = Math.min(w - 1, Math.floor(xs[k + 1]));
+        for (let x = xa; x <= xb; x++) m[linha + x] = val;
+      }
+    }
+  }
+
+  /** Máscara das regiões no tamanho do recorte: soma primeiro, subtração depois. */
+  function mascaraDeRegioes(regs, roi, ox, oy, w, h) {
+    const m = new Uint8Array(w * h);
+    // amostras de cor não limitam a área; se só houver amostras, busca tudo
+    const areas = regs.filter(r => !r.role);
+    if (!areas.length) { m.fill(1); return m; }
+    const pintar = (r, val) => {
+      if (r.role) return;                    // amostra não pinta
+      if (r.type === 'poly') {
+        pintarPoligono(m, w, h, r.pts, val, ox + roi.x, oy + roi.y);
+        return;
+      }
+      const x0 = Math.max(0, Math.round(r.x - ox - roi.x));
+      const y0 = Math.max(0, Math.round(r.y - oy - roi.y));
+      const x1 = Math.min(w, Math.round(r.x + r.w - ox - roi.x));
+      const y1 = Math.min(h, Math.round(r.y + r.h - oy - roi.y));
+      for (let y = y0; y < y1; y++) {
+        const linha = y * w;
+        for (let x = x0; x < x1; x++) m[linha + x] = val;
+      }
+    };
+    for (const r of regs) if (r.op !== 'sub') pintar(r, 1);
+    for (const r of regs) if (r.op === 'sub') pintar(r, 0);
+    return m;
+  }
+
+  /* ================================= modelo de cor por amostras ============
+     Duas caixas ensinam o que é tinta e o que não é. O classificador compara
+     HISTOGRAMAS de cromaticidade (r/(r+g+b), g/(r+g+b)) + saturação, que são
+     invariantes ao brilho — é o que faz funcionar com iluminação desigual.
+     Custo O(1) por pixel: um índice de bin e uma razão.
+     ------------------------------------------------------------------------ */
+  const CB_R = 16, CB_G = 16, CB_S = 8;
+  const CB_N = CB_R * CB_G * CB_S;            // 2048 bins + o bin 0 (preto)
+
+  function binCor(r, g, b) {
+    const t = r + g + b;
+    if (t < 12) return 0;                      // quase preto: bin reservado
+    const rp = r / t, gp = g / t;
+    const mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+    const mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    const s = mx > 0 ? (mx - mn) / mx : 0;
+    const i = Math.min(CB_R - 1, (rp * CB_R) | 0);
+    const j = Math.min(CB_G - 1, (gp * CB_G) | 0);
+    const k = Math.min(CB_S - 1, (s * CB_S) | 0);
+    return (i * CB_G + j) * CB_S + k + 1;
+  }
+
+  /**
+   * Monta os histogramas das amostras. `pos` = o que queremos somar,
+   * `neg` = o que não queremos. Devolve null se faltar um dos dois lados
+   * (com um só lado não há como decidir).
+   */
+  function modeloDeCor(frame, regs, ox, oy) {
+    const pos = new Float32Array(CB_N + 1);
+    const neg = new Float32Array(CB_N + 1);
+    const dados = frame.data, W = frame.width, H = frame.height;
+    let np = 0, nn = 0;
+
+    for (const reg of regs) {
+      if (reg.role !== 'pos' && reg.role !== 'neg') continue;
+      const b = limitesDe(reg);
+      const x0 = Math.max(0, Math.round(b.x - ox));
+      const x1 = Math.min(W, Math.round(b.x + b.w - ox));
+      const y0 = Math.max(0, Math.round(b.y - oy));
+      const y1 = Math.min(H, Math.round(b.y + b.h - oy));
+      if (x1 <= x0 || y1 <= y0) continue;
+      const hist = reg.role === 'pos' ? pos : neg;
+      for (let y = y0; y < y1; y++) {
+        let p = (y * W + x0) * 4;
+        for (let x = x0; x < x1; x++, p += 4) {
+          hist[binCor(dados[p], dados[p + 1], dados[p + 2])]++;
+          if (reg.role === 'pos') np++; else nn++;
+        }
+      }
+    }
+    return (np > 0 && nn > 0) ? { pos, neg, np, nn } : null;
+  }
+
+  /**
+   * Confiança (0..1) de o pixel ser "do que queremos".
+   *
+   * Normaliza cada histograma pelo seu total (np, nn). Isso é ESSENCIAL: com
+   * contagem crua, a amostra com mais pixels "vence" em todos os bins comuns e
+   * o fundo inteiro entra na conta (defeito encontrado no teste: área = recorte
+   * completo). Com probabilidades, um bin igualmente presente nos dois lados dá
+   * 0,5 e não é selecionado.
+   */
+  function confiancaCor(modelo, r, g, b) {
+    if (!modelo) return 0.5;
+    const b0 = binCor(r, g, b);
+    const p = modelo.pos[b0] / modelo.np;
+    const n = modelo.neg[b0] / modelo.nn;
+    const EPS = 1e-4;                      // suaviza bins raros/ausentes
+    return (p + EPS) / (p + n + 2 * EPS);
+  }
+
+  /* ================================ analyze ================================ */
+  /**
+   * Função central e pura.
+   * @param frame  {data: RGBA, width, height, offsetX?, offsetY?}
+   *               offsetX/offsetY permitem que o buffer cubra apenas um pedaço
+   *               da imagem (recorte) ou o frame inteiro (vídeo). Sem eles,
+   *               assume-se que o buffer começa em (0,0).
+   * @param p      parâmetros (roi, channel, lo, hi, gamma, invert, threshold,
+   *               selectionMode, minArea, ops, strokes, fillHoles)
+   * @returns      objeto com máscara, contornos e medições em pixels
+   */
+  function analyze(frame, p) {
+    p = p || {};
+    const ox = frame.offsetX || 0, oy = frame.offsetY || 0;
+    const FW = frame.width, FH = frame.height;
+
+    // ---- regiões (uma ou várias, somando/subtraindo) --------------------
+    const regs = normalizarRegioes(p, ox, oy, FW, FH);
+    const roi = bboxDeAdicoes(regs, ox, oy, FW, FH);
+    const regMask = mascaraDeRegioes(regs, roi, ox, oy, roi.w, roi.h);
+
+    // ---- ajustes da foto, aplicados antes de extrair o canal -----------
+    // O buffer já é o recorte, então isto custa só uma passada sobre ele.
+    const temAjuste = adjAtivo(p.photo);
+    const base = temAjuste
+      ? { data: applyPhotoAdj(frame.data, FW, FH, p.photo),
+          width: FW, height: FH, offsetX: ox, offsetY: oy }
+      : frame;
+
+    const { gray, w, h } = extractGray(base, roi, p.channel);
+    const g2 = stretchGray(gray, p);
+
+    const hst = histogram(g2);
+    const thrAuto = otsu(hst, g2.length);
+    const usarAuto = (p.threshold == null);
+    const thr = usarAuto ? thrAuto : Math.max(0, Math.min(255, p.threshold));
+
+    // ---- binarização: por LIMIAR ou pela COR das amostras ----------------
+    // Se existem amostras (+) e (−), a cor decide; o slider passa a ser
+    // "confiança mínima" (thr/255). Sem amostras, o caminho é o limiar normal.
+    const modelo = modeloDeCor(base, regs, ox, oy);
+    let bin, sementes = null;
+    if (modelo) {
+      bin = new Uint8Array(w * h);
+      const conf = thr / 255;
+      const dados = base.data;
+      let k = 0;
+      for (let y = 0; y < h; y++) {
+        let p4 = ((y + roi.y) * FW + roi.x) * 4;
+        for (let x = 0; x < w; x++, k++, p4 += 4) {
+          bin[k] = confiancaCor(modelo, dados[p4], dados[p4 + 1], dados[p4 + 2]) >= conf ? 1 : 0;
+        }
+      }
+    } else if (p.histerese > 0) {
+      /* HISTERESE: dois limiares.
+         - sementes: gray > thr  (só o sinal mais forte — na prática, a borda)
+         - região:   gray > thr - folga (inclui o miolo mais fraco)
+         Só sobrevive o componente que contém ao menos uma semente. É o que
+         resolve "borda detectada, miolo vazio" SEM dilatar nem inflar área. */
+      const folga = Math.max(1, Math.min(254, p.histerese));
+      sementes = binarize(g2, thr);
+      bin = binarize(g2, Math.max(0, thr - folga));
+    } else {
+      bin = binarize(g2, thr);
+    }
+    const LB = labelComponents(bin, w, h);
+
+    // ---- seleção inicial dos componentes
+    const keep = new Uint8Array(LB.count + 1);
+    // com histerese, um componente só entra se tiver semente dentro
+    let temSemente = null;
+    if (sementes) {
+      temSemente = new Uint8Array(LB.count + 1);
+      for (let i = 0; i < sementes.length; i++) {
+        if (!sementes[i]) continue;
+        const l = LB.labels[i];
+        if (l) temSemente[l] = 1;
+      }
+    }
+    if (p.selectionMode === 'area') {
+      const minA = p.minArea || 0;
+      for (let k = 1; k <= LB.count; k++) {
+        keep[k] = (LB.areas[k] >= minA && (!temSemente || temSemente[k])) ? 1 : 0;
+      }
+    } else {
+      let best = 0, ba = -1;
+      for (let k = 1; k <= LB.count; k++) {
+        if (temSemente && !temSemente[k]) continue;
+        if (LB.areas[k] > ba) { ba = LB.areas[k]; best = k; }
+      }
+      if (best) keep[best] = 1;
+    }
+
+    // ---- cliques em componentes (reproduzidos a cada recálculo)
+    for (const op of (p.ops || [])) {
+      const lx = Math.round(op.x - ox - roi.x), ly = Math.round(op.y - oy - roi.y);
+      if (lx < 0 || ly < 0 || lx >= w || ly >= h) continue;
+      const lb = LB.labels[ly * w + lx];
+      if (lb > 0) keep[lb] = op.mode === 'include' ? 1 : 0;
+    }
+
+    let mask = new Uint8Array(w * h);
+    for (let i = 0; i < mask.length; i++) {
+      const l = LB.labels[i];
+      // só conta o que está dentro das regiões de soma (e fora das de subtração)
+      if (l && keep[l] && regMask[i]) mask[i] = 1;
+    }
+
+    // traços vêm em coordenadas da imagem → desconta o deslocamento do buffer
+    if (p.strokes && p.strokes.length) {
+      applyStrokes(mask, w, h, { x: ox + roi.x, y: oy + roi.y }, p.strokes);
+    }
+    if (p.fillHoles) mask = fillHoles(mask, w, h);
+    // reconstrói o fragmento a partir da borda (preenche o miolo cercado)
+    if (p.preencher > 0) mask = fecharEPreencher(mask, w, h, p.preencher);
+
+    // ---- contornos e medições sobre a máscara FINAL
+    const LM = labelComponents(mask, w, h);
+    const conts = contoursOf(mask, LM, p.simplify == null ? 1.0 : p.simplify,
+                             p.smooth == null ? 0 : p.smooth);
+
+    let areaPx = 0;
+    for (let k = 1; k <= LM.count; k++) areaPx += LM.areas[k];
+    let perimPx = 0;
+    for (const c of conts) perimPx += polyLength(c.pts);
+
+    return {
+      roi: { x: roi.x + ox, y: roi.y + oy, w: roi.w, h: roi.h },
+      localRoi: roi, ox, oy,
+      w, h,
+      gray: g2, bin, mask,
+      regMask, regioes: regs,
+      modeloCor: !!modelo,
+      photoAdjRGB: temAjuste ? base.data : null,
+      LB, LM, keep, conts,
+      threshold: thr, thresholdAuto: thrAuto, thresholdIsAuto: usarAuto,
+      histerese: p.histerese || 0,
+      areaPx, perimPx,
+      nFrag: conts.length
+    };
+  }
+
+  /* -------------------------------------------------------------- métricas */
+  /** Converte pixels em unidades físicas. pxPerCm nulo → só medidas em px. */
+  function metrics(res, pxPerCm, massMg) {
+    const k = pxPerCm > 0 ? pxPerCm * pxPerCm : 0;
+    const areaCm2 = k ? res.areaPx / k : null;
+    const perimCm = pxPerCm > 0 ? res.perimPx / pxPerCm : null;
+    const diamCm = areaCm2 ? 2 * Math.sqrt(areaCm2 / Math.PI) : null;
+    const dens = (massMg > 0 && areaCm2 > 0) ? massMg / areaCm2 : null;
+    return { areaPx: res.areaPx, areaCm2, perimPx: res.perimPx, perimCm, diamCm, dens, nFrag: res.nFrag };
+  }
+
+  /** Rótulo do componente sob um ponto (coordenadas da imagem). */
+  function componentAt(res, ix, iy) {
+    const lx = Math.round(ix - res.ox - res.localRoi.x);
+    const ly = Math.round(iy - res.oy - res.localRoi.y);
+    if (lx < 0 || ly < 0 || lx >= res.w || ly >= res.h) return 0;
+    return res.LB.labels[ly * res.w + lx];
+  }
+
+  return {
+    CHANNELS, clampRoi, extractGray, histogram, stretchGray, otsu, binarize,
+    labelComponents, applyStrokes, fillHoles, traceBoundary, rdp, rdpClosed,
+    polyLength, contoursOf, analyze, metrics, componentAt,
+    applyPhotoAdj, adjAtivo,                 // usados pelo preview rápido
+    bboxDeAdicoes, limitesDe,                // usados por App.bboxDe (mesma conta)
+    modeloDeCor, confiancaCor, binCor,       // segmentação por cor de amostras
+  };
+})();
+/* ============================================================================
+   MÓDULO 2 · FONTE DE IMAGEM
+   ----------------------------------------------------------------------------
+   Abstração que hoje entrega arquivos e amanhã entregará frames de vídeo.
+   O resto do app só conhece a interface: {name, width, height, getDrawable(),
+   readRegion(roi)}. Para vídeo, basta criar uma fonte com kind:'frame' e o
+   Core continua funcionando sem alteração.
+   ============================================================================ */
+const Source = (function () {
+  const MAX_CACHE = 3;          // bitmaps decodificados mantidos na memória
+  const cache = [];             // [{file, bitmap}] em ordem de uso
+
+  /** Decodifica sob demanda, com cache LRU (18 MP × 20 fotos não cabem na RAM). */
+  async function fullBitmap(file) {
+    const i = cache.findIndex(e => e.file === file);
+    if (i >= 0) { const e = cache.splice(i, 1)[0]; cache.push(e); return e.bitmap; }
+    const bmp = await createImageBitmap(file);
+    cache.push({ file, bitmap: bmp });
+    // Ao sair do cache o bitmap continua válido (quem tiver referência usa);
+    // o GC libera quando ninguém mais aponta para ele.
+    while (cache.length > MAX_CACHE) cache.shift();
+    return bmp;
+  }
+
+  function thumbDataURL(bmp) {
+    const W = 168, H = Math.max(1, Math.round(W * bmp.height / bmp.width));
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    g.imageSmoothingQuality = 'medium';
+    g.drawImage(bmp, 0, 0, W, H);
+    return c.toDataURL('image/jpeg', 0.72);
+  }
+
+  /** Cria uma fonte a partir de um File do <input> ou do arrastar-e-soltar. */
+  async function fromFile(file) {
+    const bmp = await createImageBitmap(file);
+    const src = {
+      kind: 'file',
+      name: file.name,
+      file,
+      width: bmp.width,
+      height: bmp.height,
+      thumb: thumbDataURL(bmp),
+      getDrawable: () => fullBitmap(file)
+    };
+    bmp.close();
+    return src;
+  }
+
+  /** (Vídeo, futuro) fonte a partir de um frame já em memória. */
+  function fromFrame(imageData, name) {
+    const bmp = null;
+    return {
+      kind: 'frame', name, imageData,
+      width: imageData.width, height: imageData.height,
+      thumb: null,
+      getDrawable: async () => bmp ?? null
+    };
+  }
+
+  /**
+   * Lê a região como RGBA (o "frame" que o Core consome).
+   * Para arquivos: recorta via canvas. Para frames: copia do buffer.
+   */
+  async function readRegion(src, roi) {
+    if (src.kind === 'frame') {
+      const { data, width } = src.imageData;
+      const out = new Uint8ClampedArray(roi.w * roi.h * 4);
+      let o = 0;
+      for (let y = roi.y; y < roi.y + roi.h; y++) {
+        const start = (y * width + roi.x) * 4;
+        out.set(data.subarray(start, start + roi.w * 4), o);
+        o += roi.w * 4;
+      }
+      return { data: out, width: roi.w, height: roi.h, offsetX: roi.x, offsetY: roi.y };
+    }
+    const bmp = await fullBitmap(src.file);
+    const c = document.createElement('canvas');
+    c.width = roi.w; c.height = roi.h;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(bmp, roi.x, roi.y, roi.w, roi.h, 0, 0, roi.w, roi.h);
+    const d = g.getImageData(0, 0, roi.w, roi.h);
+    return { data: d.data, width: roi.w, height: roi.h, offsetX: roi.x, offsetY: roi.y };
+  }
+
+  return { fromFile, fromFrame, readRegion, fullBitmap };
+})();
+
+
+/* ============================================================================
+   MÓDULO 3 · ESTADO
+   ============================================================================ */
+const App = {
+  images: [],
+  active: -1,
+  tool: 'pan',
+  view: 'over',
+  viewT: { scale: 1, ox: 0, oy: 0 },
+  bitmap: null,
+  res: null,
+  drag: null,
+  pendingSession: null,
+  frameCache: { key: null, frame: null },
+  calibPending: null,
+  pointerScreen: null,
+  spaceDown: false,
+  busy: false,
+  chkInvert: null,
+  roiOp: 'add',                         // modo do próximo retângulo
+  amostraRole: null,                    // 'pos' | 'neg' quando desenhando amostra de cor
+  clipFiltros: null,                    // {de, params} — filtros copiados de uma imagem
+  fisica: { gammaAgua: 72.3, ds: 1e-3 }   // constantes globais (não por imagem)
+};
+
+/** Estado inicial de uma imagem recém-adicionada. */
+function newImageState(src) {
+  return {
+    src,
+    name: src.name,
+    roi: null,
+    channel: 'lum',
+    lo: 1, hi: 99, gamma: 1, invert: false,
+    autoThr: true, thr: 128,
+    selectionMode: 'largest', minArea: 200,
+    fillHoles: false,
+    smooth: 0,              // Chaikin no desenho (não altera a área)
+    simplify: 1,            // tolerância do RDP no desenho (não altera a área)
+    histerese: 0,           // folga do limiar (sementes + crescimento)
+    preencher: 0,           // reconstrói o fragmento pela borda (ALTERA a área)
+    forceFull: false,       // processar a foto inteira sem recorte (explícito)
+    preset: null,           // preset de tinta aplicado ('azul', 'preto', ...)
+    adj: { bright: 0, contrast: 0, sat: 1, gamma: 1, warm: 0, local: 0, flat: 0, denoise: 0, sharp: 0 },
+    regions: [],            // [{x, y, w, h, op:'add'|'sub'}] — soma/subtração
+    ops: [], strokes: [], log: [],
+    calib: null,            // {p1, p2, cm, pxPerCm}
+    mass: null,
+    gammaTinta: null,       // tensão superficial da tinta (mN/m), medida fora
+    vel: null,              // velocidade do barco (cm/s), opcional
+    comprBarco: null,       // ℓ do barco (cm), opcional
+    last: null              // últimas métricas calculadas
+  };
+}
+
+const cur = () => App.images[App.active] || null;
+
+/** Caixa envolvente das regiões de soma, em coordenadas da imagem.
+ *  É o que se lê do JPEG: a análise só precisa desse retângulo.
+ *  Delega para o Core — a conta TEM de ser a mesma dos dois lados, senão o
+ *  buffer ajustado fica com dimensão diferente da máscara (erro de set()). */
+function bboxDe(im) {
+  if (!im) return null;
+  if (!im.regions || !im.regions.length) {
+    return im.forceFull ? { x: 0, y: 0, w: im.src.width, h: im.src.height } : null;
+  }
+  const b = Core.bboxDeAdicoes(im.regions, 0, 0, im.src.width, im.src.height);
+  if (!b || !b.w || !b.h) return null;
+  return b;
+}
+
+/** Parâmetros que o Core entende, montados a partir do estado da imagem. */
+function paramsOf(im) {
+  return {
+    regions: im.regions,
+    roi: { x: 0, y: 0, w: im.src.width, h: im.src.height },   // reserva
+    photo: im.adj,
+    channel: im.channel,
+    lo: im.lo, hi: im.hi, gamma: im.gamma, invert: im.invert,
+    threshold: im.autoThr ? null : im.thr,
+    selectionMode: im.selectionMode,
+    minArea: im.minArea,
+    ops: im.ops,
+    strokes: im.strokes,
+    fillHoles: im.fillHoles,
+    smooth: im.smooth || 0,
+    simplify: im.simplify == null ? 1 : im.simplify,
+    preencher: im.preencher || 0,
+    histerese: im.histerese || 0
+  };
+}
+
+/** Escala da imagem em px/cm; recalcula a partir dos pontos se faltar o valor
+ *  (protege sessões antigas ou editadas à mão). */
+const pxPerCmOf = (im) => {
+  if (!im || !im.calib) return null;
+  const c = im.calib;
+  if (c.pxPerCm > 0) return c.pxPerCm;
+  if (c.p1 && c.p2 && c.cm > 0) {
+    c.pxDist = Math.hypot(c.p2.x - c.p1.x, c.p2.y - c.p1.y);
+    if (c.pxDist > 0) { c.pxPerCm = c.pxDist / c.cm; return c.pxPerCm; }
+  }
+  return null;
+};
+
+
+/* ----------------------------------------------------------------------------
+   Presets por tinta (valores medidos nesta série de fotos, 18 MP)
+   Cada preset já deixa a seleção em "todos acima de N px²", porque a gota se
+   fragmenta — "maior componente" mediria só um pedaço.
+   ---------------------------------------------------------------------------- */
+const PRESETS = {
+  vermelho: {
+    rotulo: 'Vermelho / magenta', channel: 'sat', invert: false,
+    thr: 150, selectionMode: 'area', minArea: 525
+  },
+  azul: {
+    rotulo: 'Azul / ciano', channel: 'sat', invert: false,
+    thr: 165, selectionMode: 'area', minArea: 525
+  },
+  preto: {
+    rotulo: 'Preto / escura', channel: 'lum', invert: true,
+    thr: 150, selectionMode: 'area', minArea: 525
+  }
+};
+
+/** Adivinha o preset pelo nome do arquivo (só quando o nome diz a cor). */
+function presetPorNome(nome) {
+  const n = String(nome || '').toLowerCase();
+  if (/azul|blue/.test(n)) return 'azul';
+  if (/pret|black/.test(n)) return 'preto';
+  if (/verm|red|magenta/.test(n)) return 'vermelho';
+  return null;
+}
+
+/** Aplica o preset no estado da imagem (não desenha nem recalcula). */
+function aplicarPreset(im, chave) {
+  const p = PRESETS[chave];
+  if (!im || !p) return false;
+  im.preset = chave;
+  im.channel = p.channel;
+  im.invert = p.invert;
+  im.autoThr = false;          // limiar fixo: o Otsu pega a sombra em recorte largo
+  im.thr = p.thr;
+  im.selectionMode = p.selectionMode;
+  im.minArea = p.minArea;
+  return true;
+}
+
+
+/* ============================================================================
+   MÓDULO 4 · VIEW  (canvas: desenho, zoom e pan)
+   ============================================================================ */
+const View = (function () {
+  const cv = document.getElementById('canvas');
+  const ctx = cv.getContext('2d');
+  let vw = 1, vh = 1, dpr = 1;
+  let gCv = null, bCv = null, mCv = null, aCv = null;   // cinza, binário, máscara, foto ajustada
+  let offKey = '';
+
+  function resize() {
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    const r = cv.getBoundingClientRect();
+    vw = Math.max(1, Math.round(r.width));
+    vh = Math.max(1, Math.round(r.height));
+    cv.width = Math.round(vw * dpr);
+    cv.height = Math.round(vh * dpr);
+    draw();
+  }
+
+  const toImage = (sx, sy) => {
+    const t = App.viewT;
+    return [(sx - t.ox) / t.scale, (sy - t.oy) / t.scale];
+  };
+  const toScreen = (ix, iy) => {
+    const t = App.viewT;
+    return [ix * t.scale + t.ox, iy * t.scale + t.oy];
+  };
+
+  function fit() {
+    const im = cur();
+    if (!im) return;
+    const w = im.src.width, h = im.src.height;
+    const s = Math.min(vw / w, vh / h) * 0.96;
+    App.viewT.scale = s;
+    App.viewT.ox = (vw - w * s) / 2;
+    App.viewT.oy = (vh - h * s) / 2;
+    draw();
+    UI.status();
+  }
+
+  function zoomTo(scale, centerScreen) {
+    const t = App.viewT;
+    const [sx, sy] = centerScreen || [vw / 2, vh / 2];
+    const k = Math.max(0.02, Math.min(40, scale));
+    const f = k / t.scale;
+    t.ox = sx - (sx - t.ox) * f;
+    t.oy = sy - (sy - t.oy) * f;
+    t.scale = k;
+    draw();
+    UI.status();
+  }
+
+  /* -------- offscreens com cinza / binário / máscara -------- */
+  /** Preview rápido: aplica os ajustes na foto e redesenha SEM refazer a
+   *  segmentação. É o que dá resposta imediata ao arrastar um slider. */
+  function showAdjPreview(rgb, w, h) {
+    if (!rgb || rgb.length !== w * h * 4) {
+      aCv = null;
+    } else {
+      if (!aCv || aCv.width !== w || aCv.height !== h) {
+        aCv = document.createElement('canvas');
+        aCv.width = w; aCv.height = h;
+      }
+      const actx = aCv.getContext('2d');
+      const ai = actx.createImageData(w, h);
+      ai.data.set(rgb);
+      actx.putImageData(ai, 0, 0);
+    }
+    draw();
+  }
+
+  function buildOffscreen(res) {
+    const { w, h } = res;
+    const key = `${w}x${h}`;
+    const mk = () => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+    if (offKey !== key) {
+      offKey = key;
+      gCv = mk(); bCv = mk(); mCv = mk();
+    }
+    const gctx = gCv.getContext('2d'), bctx = bCv.getContext('2d'), mctx = mCv.getContext('2d');
+    const gi = gctx.createImageData(w, h);
+    const bi = bctx.createImageData(w, h);
+    const mi = mctx.createImageData(w, h);
+    const gd = gi.data, bd = bi.data, md = mi.data;
+    const N = w * h;
+    for (let i = 0, p = 0; i < N; i++, p += 4) {
+      const g = res.gray[i];
+      gd[p] = gd[p + 1] = gd[p + 2] = g; gd[p + 3] = 255;
+      const b = res.bin[i] ? 255 : 0;
+      bd[p] = bd[p + 1] = bd[p + 2] = b; bd[p + 3] = 255;
+      if (res.mask[i]) { md[p] = 34; md[p + 1] = 197; md[p + 2] = 94; md[p + 3] = 120; }
+    }
+    gctx.putImageData(gi, 0, 0);
+    bctx.putImageData(bi, 0, 0);
+    mctx.putImageData(mi, 0, 0);
+
+    // foto com os ajustes aplicados (só existe quando há ajuste ativo)
+    // a checagem de tamanho evita "offset is out of bounds" se algo divergir
+    if (res.photoAdjRGB && res.photoAdjRGB.length === w * h * 4) {
+      if (!aCv || aCv.width !== w || aCv.height !== h) aCv = mk();
+      const actx = aCv.getContext('2d');
+      const ai = actx.createImageData(w, h);
+      ai.data.set(res.photoAdjRGB);
+      actx.putImageData(ai, 0, 0);
+    } else {
+      aCv = null;
+    }
+  }
+
+  /* -------- desenho -------- */
+  function draw() {
+    if (!cv.width) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, vw, vh);
+    ctx.fillStyle = '#07090c';
+    ctx.fillRect(0, 0, vw, vh);
+
+    const im = cur();
+    if (!im) return;
+    const t = App.viewT;
+    const res = App.res;
+
+    // retângulo visível em coordenadas de imagem
+    const ix0 = -t.ox / t.scale, iy0 = -t.oy / t.scale;
+    const ix1 = (vw - t.ox) / t.scale, iy1 = (vh - t.oy) / t.scale;
+
+    ctx.save();
+    ctx.translate(t.ox, t.oy);
+    ctx.scale(t.scale, t.scale);
+    ctx.imageSmoothingEnabled = t.scale < 1.5;
+
+    const desenhaBase = () => {
+      if (!App.bitmap) return;
+      const sx = Math.max(0, ix0), sy = Math.max(0, iy0);
+      const ex = Math.min(im.src.width, ix1), ey = Math.min(im.src.height, iy1);
+      if (ex > sx && ey > sy) {
+        ctx.drawImage(App.bitmap, sx, sy, ex - sx, ey - sy, sx, sy, ex - sx, ey - sy);
+      }
+    };
+    const desenhaOff = (canvas, alpha) => {
+      if (!canvas || !res) return;
+      const r = res.roi;
+      const sx = Math.max(0, ix0 - r.x), sy = Math.max(0, iy0 - r.y);
+      const ex = Math.min(r.w, ix1 - r.x), ey = Math.min(r.h, iy1 - r.y);
+      if (ex <= sx || ey <= sy) return;
+      ctx.globalAlpha = alpha == null ? 1 : alpha;
+      ctx.drawImage(canvas, sx, sy, ex - sx, ey - sy, r.x + sx, r.y + sy, ex - sx, ey - sy);
+      ctx.globalAlpha = 1;
+    };
+
+    if (App.view === 'gray') desenhaOff(gCv);
+    else if (App.view === 'bin') desenhaOff(bCv);
+    else if (App.view === 'over') { desenhaBase(); desenhaOff(aCv); desenhaOff(mCv); }
+    else { desenhaBase(); desenhaOff(aCv); }   // 'orig' — com os ajustes da foto
+
+    ctx.restore();
+
+    // ---------- camadas vetoriais (em coordenadas de tela) ----------
+    // regiões: ciano = soma (+), vermelho = subtração (−)
+    if (im.regions && im.regions.length) {
+      ctx.save();
+      ctx.lineWidth = 1.5;
+      ctx.font = '600 11px "Segoe UI",sans-serif';
+      im.regions.forEach((r, k) => {
+        const sub = r.op === 'sub';
+        const p0 = toScreen(r.x, r.y), p1 = toScreen(r.x + r.w, r.y + r.h);
+        ctx.setLineDash([7, 5]);
+        ctx.strokeStyle = sub ? '#f87171' : '#22d3ee';
+        ctx.fillStyle = sub ? 'rgba(248,113,113,0.10)' : 'rgba(34,211,238,0.06)';
+        let rot = null;
+        if (r.type === 'poly' && r.pts && r.pts.length >= 6) {
+          ctx.beginPath();
+          for (let i = 0; i < r.pts.length; i += 2) {
+            const p = toScreen(r.pts[i], r.pts[i + 1]);
+            if (i === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]);
+            if (i === 0) rot = p;
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          ctx.fillRect(p0[0], p0[1], p1[0] - p0[0], p1[1] - p0[1]);
+          ctx.strokeRect(p0[0], p0[1], p1[0] - p0[0], p1[1] - p0[1]);
+          rot = p0;
+        }
+        ctx.setLineDash([]);
+        ctx.fillStyle = sub ? '#fca5a5' : '#67e8f9';
+        ctx.fillText((sub ? '− ' : '+ ') + (k + 1), rot[0] + 5, rot[1] + 15);
+      });
+      ctx.restore();
+    }
+
+    // contornos da máscara
+    if (res && res.conts && (App.view !== 'bin')) {
+      ctx.save();
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = Math.max(1.5, Math.min(3, t.scale * 1.5));
+      ctx.strokeStyle = 'rgba(34,197,94,0.95)';
+      ctx.shadowColor = 'rgba(0,0,0,0.55)';
+      ctx.shadowBlur = 3;
+      const ox = res.ox + res.localRoi.x, oy = res.oy + res.localRoi.y;
+      for (const c of res.conts) {
+        const pts = c.pts;
+        if (pts.length < 6) continue;
+        ctx.beginPath();
+        for (let i = 0; i < pts.length; i += 2) {
+          const s = toScreen(pts[i] + ox, pts[i + 1] + oy);
+          if (i === 0) ctx.moveTo(s[0], s[1]); else ctx.lineTo(s[0], s[1]);
+        }
+        ctx.closePath();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // linha de calibração
+    if (im.calib && im.calib.p1 && im.calib.p2) {
+      const a = toScreen(im.calib.p1.x, im.calib.p1.y);
+      const b = toScreen(im.calib.p2.x, im.calib.p2.y);
+      ctx.save();
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+      for (const p of [a, b]) {
+        ctx.beginPath(); ctx.arc(p[0], p[1], 5, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(250,204,21,0.25)'; ctx.fill();
+        ctx.strokeStyle = '#facc15'; ctx.lineWidth = 2; ctx.stroke();
+      }
+      const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      const txt = im.calib.pxPerCm ? `${im.calib.pxPerCm.toFixed(2)} px/cm` : '';
+      if (txt) {
+        ctx.font = '600 12px "Segoe UI",sans-serif';
+        const tw = ctx.measureText(txt).width;
+        ctx.fillStyle = 'rgba(0,0,0,0.75)';
+        ctx.fillRect(mid[0] - tw / 2 - 5, mid[1] - 26, tw + 10, 17);
+        ctx.fillStyle = '#facc15';
+        ctx.fillText(txt, mid[0] - tw / 2, mid[1] - 13);
+      }
+      ctx.restore();
+    }
+
+    // primeiro ponto da calibração em andamento
+    if (App.calibPending) {
+      const p = toScreen(App.calibPending.x, App.calibPending.y);
+      ctx.save();
+      ctx.strokeStyle = '#facc15'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(p[0], p[1], 6, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
+
+    // retângulo de recorte em andamento
+    // laço em construção
+    if (App.lasso && App.lasso.pts.length) {
+      const L = App.lasso;
+      ctx.save();
+      ctx.strokeStyle = L.op === 'sub' ? '#f87171' : '#22d3ee';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      for (let i = 0; i < L.pts.length; i += 2) {
+        const p = toScreen(L.pts[i], L.pts[i + 1]);
+        if (i === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]);
+      }
+      ctx.stroke();
+      if (L.pts.length >= 6) {
+        const p0 = toScreen(L.pts[0], L.pts[1]);
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(p0[0], p0[1], 7, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    if (App.drag && App.drag.type === 'roi') {
+      const d = App.drag;
+      const a = toScreen(Math.min(d.x0, d.x1), Math.min(d.y0, d.y1));
+      const b = toScreen(Math.max(d.x0, d.x1), Math.max(d.y0, d.y1));
+      ctx.save();
+      ctx.setLineDash([6, 4]);
+      ctx.strokeStyle = d.op === 'sub' ? '#f87171' : '#22d3ee';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
+      ctx.restore();
+    }
+
+    // cursor do pincel — com o selo (+) ou (−) do modo
+    if ((App.tool === 'brush' || App.tool === 'eraser' || App.drag) && App.pointerScreen) {
+      const [sx, sy] = App.pointerScreen;
+      const r = Math.max(3, (parseInt(document.getElementById('rngBrush').value, 10) / 2) * t.scale);
+      const emTraco = App.drag && App.drag.type === 'stroke';
+      const modo = emTraco ? App.drag.tool : App.tool;
+      const somar = modo !== 'eraser';
+      ctx.save();
+      ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.strokeStyle = somar ? '#38bdf8' : '#f87171';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      // quadradinho do modo, colado no cursor
+      const L = 16;
+      const bx = sx + r * 0.71 + 6, by = sy - r * 0.71 - 6 - L;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(bx, by, L, L, 4); else ctx.rect(bx, by, L, L);
+      ctx.fillStyle = somar ? 'rgba(56,189,248,0.95)' : 'rgba(248,113,113,0.95)';
+      ctx.fill();
+      ctx.fillStyle = '#04121a';
+      ctx.font = '700 14px "Segoe UI",sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(somar ? '+' : '−', bx + L / 2, by + L / 2 + 0.5);
+      ctx.textAlign = 'start';
+      ctx.textBaseline = 'alphabetic';
+      ctx.restore();
+    }
+
+    // traço em andamento
+    if (App.drag && App.drag.type === 'stroke') {
+      const pts = App.drag.pts;
+      if (pts.length > 1) {
+        ctx.save();
+        ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+        ctx.lineWidth = Math.max(1, App.drag.size * t.scale);
+        ctx.strokeStyle = App.drag.tool === 'eraser' ? 'rgba(248,113,113,0.55)' : 'rgba(56,189,248,0.55)';
+        ctx.beginPath();
+        for (let i = 0; i < pts.length; i++) {
+          const s = toScreen(pts[i][0], pts[i][1]);
+          if (i === 0) ctx.moveTo(s[0], s[1]); else ctx.lineTo(s[0], s[1]);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+  }
+
+  return { resize, fit, zoomTo, draw, buildOffscreen, showAdjPreview, toImage, toScreen,
+           get size() { return [vw, vh]; } };
+})();
+
+/* ============================================================================
+   MÓDULO 5 · MENSAGENS E RECÁLCULO
+   ============================================================================ */
+let bannerTimer = null;
+/** kind: 'info' | 'ok' | 'warn' | 'err';  ms=0 → fica até ser trocado */
+function banner(msg, kind = 'info', ms = 4000) {
+  const el = document.getElementById('banner');
+  if (bannerTimer) { clearTimeout(bannerTimer); bannerTimer = null; }
+  if (!msg) { el.style.display = 'none'; return; }
+  el.textContent = msg;
+  el.className = kind === 'ok' ? 'ok' : kind === 'err' ? 'err' : '';
+  el.style.display = 'block';
+  if (ms > 0) bannerTimer = setTimeout(() => { el.style.display = 'none'; }, ms);
+}
+
+/** Converte a calibração (2 pontos + cm) em px/cm. */
+function updateCalib(im) {
+  const c = im.calib;
+  if (!c || !c.p1 || !c.p2) return;
+  c.pxDist = Math.hypot(c.p2.x - c.p1.x, c.p2.y - c.p1.y);
+  c.pxPerCm = (c.cm > 0 && c.pxDist > 0) ? c.pxDist / c.cm : null;
+}
+
+let recToken = 0;
+/**
+ * Recalcula a imagem ativa. O frame (RGBA do recorte) fica em cache, então
+ * mexer nos sliders não recarrega o JPEG — só reprocessa.
+ */
+async function recompute() {
+  const im = cur();
+  if (!im) return;
+  const token = ++recToken;
+
+  // Sem recorte, NÃO processamos automaticamente: numa foto de 18 MP isso leva
+  // segundos e a segmentação da foto inteira não faz sentido (pegaria bancada,
+  // trena e tudo mais). O usuário desenha o recorte — ou pede explicitamente
+  // a imagem inteira pelo botão da seção 1.
+  if ((!im.regions || !im.regions.length) && !im.forceFull) {
+    App.res = null;
+    im.last = null;
+    if (im.src.kind === 'file') {
+      try { App.bitmap = await Source.fullBitmap(im.src.file); } catch (e) { /* ignora */ }
+    }
+    if (token !== recToken) return;
+    View.draw();
+    UI.showNoRoi();
+    UI.markList();
+    return;
+  }
+
+  const roi = bboxDe(im) || { x: 0, y: 0, w: im.src.width, h: im.src.height };
+  im.roi = roi;                        // espelho da caixa envolvente
+  const key = `${App.active}:${roi.x},${roi.y},${roi.w},${roi.h}`;
+
+  try {
+    let frame;
+    if (App.frameCache.key === key) frame = App.frameCache.frame;
+    else {
+      frame = await Source.readRegion(im.src, roi);
+      if (token !== recToken) return;
+      App.frameCache = { key, frame };
+    }
+    // cede o controle para a UI respirar antes do trabalho pesado
+    await new Promise(r => setTimeout(r, 0));
+    const res = Core.analyze(frame, paramsOf(im));
+    if (token !== recToken) return;
+
+    App.res = res;
+    if (im.src.kind === 'file') App.bitmap = await Source.fullBitmap(im.src.file);
+    if (token !== recToken) return;
+
+    View.buildOffscreen(res);
+    const m = Core.metrics(res, pxPerCmOf(im), im.mass);
+    im.last = Object.assign({}, m, {
+      pxPerCm: pxPerCmOf(im), mass: im.mass,
+      threshold: res.threshold, w: res.roi.w, h: res.roi.h
+    });
+    View.draw();
+    UI.showResults(im, res);
+    UI.syncRoiInfo(im);
+    UI.markList();
+  } catch (err) {
+    console.error(err);
+    banner('Erro ao processar: ' + err.message, 'err', 7000);
+  }
+}
+
+/** Agenda o recálculo (agrupa mudanças rápidas de slider). */
+let recTimer = null;
+function schedule(immediate) {
+  if (recTimer) clearTimeout(recTimer);
+  recTimer = setTimeout(() => { recTimer = null; recompute(); }, immediate ? 0 : 70);
+}
+
+
+/* ============================================================================
+   MÓDULO 6 · FERRAMENTAS (ponteiro no canvas)
+   ============================================================================ */
+const Tools = (function () {
+  const cv = document.getElementById('canvas');
+
+  function localXY(e) {
+    const r = cv.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  }
+
+  function onDown(e) {
+    if (!cur()) return;
+    const [sx, sy] = localXY(e);
+    const [ix, iy] = View.toImage(sx, sy);
+    cv.setPointerCapture?.(e.pointerId);
+
+    // pan: botão do meio, espaço apertado, shift, ou ferramenta "mover"
+    if (e.button === 1 || e.shiftKey || App.spaceDown || App.tool === 'pan') {
+      App.drag = { type: 'pan', sx, sy, ox: App.viewT.ox, oy: App.viewT.oy, moved: 0 };
+      return;
+    }
+    if (App.tool === 'roi') {
+      // Alt = subtrair a área; sem Alt = somar (Ctrl também soma)
+      App.drag = { type: 'roi', x0: ix, y0: iy, x1: ix, y1: iy,
+                   op: e.altKey ? 'sub' : (App.roiOp || 'add') };
+      return;
+    }
+    if (App.tool === 'lasso') {
+      // duplo clique (ou clique no 1º vértice) fecha o polígono
+      if (App.lasso && App.lasso.pts.length >= 6) {
+        const p0 = App.lasso.pts;
+        const dist = Math.hypot(ix - p0[0], iy - p0[1]) * App.viewT.scale;
+        if (e.detail >= 2 || dist <= 12) { fecharLaco(); return; }
+      }
+      if (!App.lasso) {
+        App.lasso = { pts: [], op: e.altKey ? 'sub' : (App.roiOp || 'add') };
+      }
+      App.lasso.pts.push(ix, iy);
+      View.draw();
+      return;
+    }
+    if (App.tool === 'calib') { clickCalib(ix, iy); return; }
+    if (App.tool === 'brush' || App.tool === 'eraser') {
+      const size = parseInt(document.getElementById('rngBrush').value, 10);
+      // Alt inverte o sentido do pincel: pincel+Alt borra, borracha+Alt pinta
+      const modo = (App.tool === 'eraser') !== !!e.altKey ? 'eraser' : 'brush';
+      App.drag = { type: 'stroke', tool: modo, size, pts: [[ix, iy]] };
+      View.draw();
+      return;
+    }
+  }
+
+  function onMove(e) {
+    const [sx, sy] = localXY(e);
+    App.pointerScreen = [sx, sy];
+    const [ix, iy] = View.toImage(sx, sy);
+    UI.cursorReadout(ix, iy);
+
+    const d = App.drag;
+    if (!d) { if (App.tool === 'brush' || App.tool === 'eraser') View.draw(); return; }
+
+    if (d.type === 'pan') {
+      d.moved = Math.max(d.moved, Math.abs(sx - d.sx) + Math.abs(sy - d.sy));
+      App.viewT.ox = d.ox + (sx - d.sx);
+      App.viewT.oy = d.oy + (sy - d.sy);
+      View.draw();
+    } else if (d.type === 'roi') {
+      d.x1 = ix; d.y1 = iy;
+      View.draw();
+    } else if (d.type === 'stroke') {
+      const last = d.pts[d.pts.length - 1];
+      if (Math.hypot(ix - last[0], iy - last[1]) * App.viewT.scale >= 1.5) {
+        d.pts.push([ix, iy]);
+        View.draw();
+      }
+    }
+  }
+
+  function onUp(e) {
+    const d = App.drag;
+    App.drag = null;
+    if (!d) return;
+    const im = cur();
+    if (!im) return;
+
+    if (d.type === 'pan') {
+      // clique sem arrastar (com a ferramenta Mover) = incluir/excluir componente
+      if (d.moved < 5) {
+        const [sx, sy] = localXY(e);
+        const [ix, iy] = View.toImage(sx, sy);
+        toggleComponent(ix, iy);
+      }
+      return;
+    }
+
+    if (d.type === 'roi') {
+      const x = Math.min(d.x0, d.x1), y = Math.min(d.y0, d.y1);
+      const w = Math.abs(d.x1 - d.x0), h = Math.abs(d.y1 - d.y0);
+      if (w < 8 || h < 8) { banner('Recorte muito pequeno — arraste um retângulo maior.', 'warn', 2600); View.draw(); return; }
+      if (!im.regions) im.regions = [];
+      const reg = {
+        x: Math.round(Math.max(0, x)), y: Math.round(Math.max(0, y)),
+        w: Math.round(Math.min(w, im.src.width - x)),
+        h: Math.round(Math.min(h, im.src.height - y)),
+        op: d.op === 'sub' ? 'sub' : 'add'
+      };
+      if (App.amostraRole) reg.role = App.amostraRole;   // caixa de amostra de cor
+      im.regions.push(reg);
+      im.forceFull = false;
+      App.frameCache = { key: null, frame: null };
+      UI.syncRoiInfo(im);
+      UI.renderRegioes(im);
+      recompute();
+      banner(reg.role
+        ? (reg.role === 'pos' ? 'Amostra (+) registrada: esta cor será somada.' : 'Amostra (−) registrada: esta cor será rejeitada.')
+        : (d.op === 'sub' ? 'Região subtraída da área total.' : 'Região somada à área total.'), 'ok', 2600);
+      return;
+    }
+
+    if (d.type === 'stroke') {
+      if (d.pts.length >= 1) {
+        const s = { tool: d.tool, size: d.size, pts: d.pts };
+        im.strokes.push(s);
+        im.log.push({ kind: 'stroke', ref: s,
+          desc: (s.tool === 'eraser' ? 'Borrar ' : 'Pintar ') + s.pts.length + ' pontos' });
+        if (im.log.length > 60) im.log.shift();
+        recompute();
+      }
+      return;
+    }
+  }
+
+  /* -------- calibração -------- */
+  function clickCalib(ix, iy) {
+    const im = cur();
+    if (!im) return;
+    if (!App.calibPending) {
+      App.calibPending = { x: ix, y: iy };
+      View.draw();
+      banner('1º ponto marcado. Clique o 2º ponto sobre a trena (o mais longe possível).', 'info', 5000);
+      return;
+    }
+    const p1 = App.calibPending;
+    App.calibPending = null;
+    const cmAtual = parseFloat(document.getElementById('inpCm').value);
+    im.calib = {
+      p1: { x: p1.x, y: p1.y },
+      p2: { x: ix, y: iy },
+      cm: isFinite(cmAtual) ? cmAtual : 0,
+      pxPerCm: null
+    };
+    updateCalib(im);
+    if (!(im.calib.cm > 0)) {
+      banner('Agora digite a distância real entre os pontos, em cm.', 'warn', 0);
+      document.getElementById('inpCm').focus();
+    } else {
+      banner('Escala definida: ' + im.calib.pxPerCm.toFixed(3) + ' px/cm', 'ok', 3000);
+    }
+    recompute();
+  }
+
+  /* -------- incluir / excluir componente -------- */
+  function toggleComponent(ix, iy) {
+    const im = cur();
+    const res = App.res;
+    if (!im || !res) return;
+    const lb = Core.componentAt(res, ix, iy);
+    if (lb <= 0) return;                       // clique fora da máscara: ignora
+    const estava = res.keep[lb] === 1;
+    const op = { x: ix, y: iy, mode: estava ? 'exclude' : 'include' };
+    im.ops.push(op);
+    im.log.push({ kind: 'op', ref: op,
+      desc: (op.mode === 'include' ? 'Incluir' : 'Excluir') + ' fragmento' });
+    if (im.log.length > 60) im.log.shift();
+    recompute();
+    banner(estava ? 'Componente excluído da conta.' : 'Componente incluído na conta.', 'ok', 1600);
+  }
+
+  /** Desfaz a última edição (traço ou clique em componente). */
+  function undo() {
+    const im = cur();
+    if (!im) return;
+    const item = im.log.pop();
+    if (!item) { banner('Nada para desfazer.', 'info', 1500); return; }
+    const arr = item.kind === 'op' ? im.ops : im.strokes;
+    const i = arr.indexOf(item.ref);
+    if (i >= 0) arr.splice(i, 1);
+    recompute();
+    banner('Última edição desfeita.', 'info', 1400);
+  }
+
+  return { onDown, onMove, onUp, undo, toggleComponent };
+})();
+
+/* ============================================================================
+   MÓDULO 7 · UI  (painéis, resultados, lista lateral)
+   ============================================================================ */
+const Fmt = {
+  n(n, d = 3) {
+    if (n == null || !isFinite(n)) return '—';
+    return n.toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
+  },
+  int(n) { return (n == null || !isFinite(n)) ? '—' : Math.round(n).toLocaleString('pt-BR'); },
+  csv(n, d = 3) { return (n == null || !isFinite(n)) ? '' : n.toFixed(d).replace('.', ','); }
+};
+
+const minAreaFromSlider = v => Math.round(Math.pow(10, 1 + v / 25));
+const sliderFromMinArea = a => Math.max(0, Math.min(100, Math.round(25 * (Math.log10(Math.max(10, a)) - 1))));
+
+const UI = (function () {
+  const $ = id => document.getElementById(id);
+
+  /* ---------------- lista lateral ---------------- */
+  function buildList() {
+    const ul = $('imgList');
+    ul.innerHTML = '';
+    App.images.forEach((im, i) => {
+      const li = document.createElement('li');
+      if (i === App.active) li.classList.add('active');
+      const th = document.createElement('div');
+      th.className = 'thumb';
+      if (im.src.thumb) th.style.backgroundImage = `url("${im.src.thumb}")`;
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = im.name;
+      const sub = document.createElement('div'); sub.className = 'sub';
+      meta.appendChild(nm); meta.appendChild(sub);
+      const dot = document.createElement('div'); dot.className = 'dot';
+      li.appendChild(th); li.appendChild(meta); li.appendChild(dot);
+      li.onclick = () => selectImage(i);
+      ul.appendChild(li);
+    });
+    markList();
+  }
+
+  function markList() {
+    const ul = $('imgList');
+    Array.from(ul.children).forEach((li, i) => {
+      const im = App.images[i];
+      if (!im) return;
+      const sub = li.querySelector('.sub'), dot = li.querySelector('.dot');
+      const l = im.last;
+      if (l && l.areaCm2 != null) sub.textContent = Fmt.n(l.areaCm2, 3) + ' cm²';
+      else if (l) sub.textContent = Fmt.int(l.areaPx) + ' px · sem escala';
+      else sub.textContent = 'ainda não processada';
+      const ok = !!(l && l.pxPerCm);
+      dot.classList.toggle('done', ok);
+      dot.title = ok ? 'medida com escala' : 'falta calibrar a escala';
+      li.classList.toggle('active', i === App.active);
+    });
+  }
+
+  /* ---------------- histórico de edições (últimas 5) ---------------- */
+  function renderHistorico(im) {
+    const box = $('listaHistorico');
+    if (!box) return;
+    box.innerHTML = '';
+    const log = (im && im.log) ? im.log : [];
+    if (!log.length) {
+      const d = document.createElement('div');
+      d.className = 'it';
+      d.style.color = 'var(--dim)';
+      d.textContent = 'sem edições';
+      box.appendChild(d);
+      return;
+    }
+    log.slice(-5).reverse().forEach((e, k) => {
+      const it = document.createElement('div');
+      it.className = 'it';
+      const num = document.createElement('span');
+      num.className = 'op';
+      num.style.color = 'var(--dim)';
+      num.textContent = String(log.length - k);
+      const txt = document.createElement('span');
+      txt.textContent = e.desc || e.kind;
+      it.appendChild(num);
+      it.appendChild(txt);
+      box.appendChild(it);
+    });
+  }
+
+  /* ---------------- lista de regiões ---------------- */
+  function renderRegioes(im) {
+    const box = $('listaRegioes');
+    box.innerHTML = '';
+    if (!im || !im.regions || !im.regions.length) return;
+    im.regions.forEach((r, k) => {
+      const it = document.createElement('div');
+      it.className = 'it ' + (r.op === 'sub' ? 'sub' : 'add');
+      const op = document.createElement('span');
+      op.className = 'op';
+      op.textContent = r.op === 'sub' ? '−' : '+';
+      const nm = document.createElement('span');
+      nm.textContent = r.role === 'pos' ? 'Amostra +' :
+                       r.role === 'neg' ? 'Amostra −' : 'Região ' + (k + 1);
+      const dim = document.createElement('span');
+      dim.className = 'dim';
+      if (r.type === 'poly' && r.pts) {
+        dim.textContent = 'laço, ' + (r.pts.length / 2) + ' vértices';
+      } else {
+        dim.textContent = r.w + '×' + r.h;
+      }
+      const del = document.createElement('button');
+      del.textContent = '×';
+      del.title = 'Remover esta região';
+      del.onclick = (ev) => {
+        ev.stopPropagation();
+        im.regions.splice(k, 1);
+        App.frameCache = { key: null, frame: null };
+        renderRegioes(im);
+        syncRoiInfo(im);
+        recompute();
+      };
+      it.appendChild(op); it.appendChild(nm); it.appendChild(dim); it.appendChild(del);
+      box.appendChild(it);
+    });
+  }
+
+  /* ---------------- física: tensão superficial e derivados ---------------- */
+  /**
+   * Δγ é o teto do gradiente de tensão disponível (relatório §2.1.B).
+   * Re e Pe_s seguem as Eqs. (8) e (9); δ ~ L·Pe_s^(−1/2) é a espessura da
+   * camada de gradiente (§3.5). Tudo calculado com o U *medido*, não com U₀.
+   */
+  function atualizarFisica(im, res) {
+    const NU = 1.0e-6;
+    const gAgua = (App.fisica && App.fisica.gammaAgua > 0) ? App.fisica.gammaAgua : 72.3;
+    const g = (im && im.gammaTinta > 0) ? im.gammaTinta : null;
+    $('outDeltaG').textContent = (g == null) ? '—' : Fmt.n(gAgua - g, 2) + ' mN/m';
+
+    let dens = null;
+    const px = pxPerCmOf(im);
+    if (res && im && im.mass != null && px) {
+      const m = Core.metrics(res, px, im.mass);
+      if (m.areaCm2 > 0) dens = im.mass / m.areaCm2;
+    }
+    $('outDens2').textContent = (dens == null) ? '—' : Fmt.n(dens, 4) + ' mg/cm²';
+
+    const U = (im && im.vel > 0) ? im.vel / 100 : null;          // cm/s → m/s
+    const L = (im && im.comprBarco > 0) ? im.comprBarco / 200 : null; // ℓ cm → L=ℓ/2 m
+    const ds = (App.fisica && App.fisica.ds > 0) ? App.fisica.ds : null;
+    if (U && L) {
+      const Re = (U * 2 * L) / NU;
+      $('outRe').textContent = Re.toExponential(2).replace('.', ',');
+      if (ds) {
+        const pes = (U * L) / ds;
+        $('outPes').textContent = pes.toExponential(2).replace('.', ',');
+        $('outDelta').textContent = Fmt.n((L / Math.sqrt(pes)) * 1000, 3) + ' mm';
+      } else {
+        $('outPes').textContent = '—';
+        $('outDelta').textContent = '—';
+      }
+    } else {
+      $('outRe').textContent = '—';
+      $('outPes').textContent = '—';
+      $('outDelta').textContent = '—';
+    }
+  }
+
+  /* ---------------- sincroniza controles com o estado ---------------- */
+  function syncControls(im) {
+    if (!im) return;
+    $('selChannel').value = im.channel;
+    $('selPreset').value = im.preset || '';
+    // estiramento: faixa 0..99 nos dois lados; sessões antigas podem trazer 100
+    im.lo = Math.max(0, Math.min(99, im.lo == null ? 1 : im.lo));
+    im.hi = Math.max(0, Math.min(99, im.hi == null ? 99 : im.hi));
+    if (im.hi < im.lo) im.hi = im.lo;
+    $('rngLo').value = im.lo;
+    $('rngHi').value = im.hi;
+    $('rngGamma').value = Math.round(im.gamma * 100);
+    $('chkInvert').checked = !!im.invert;
+    $('chkOtsu').checked = !!im.autoThr;
+    $('rngThr').disabled = !!im.autoThr;
+    $('rngThr').value = im.thr;
+    $('selMode').value = im.selectionMode;
+    $('minAreaField').style.display = im.selectionMode === 'area' ? '' : 'none';
+    $('rngMinArea').value = sliderFromMinArea(im.minArea);
+    $('chkFill').checked = !!im.fillHoles;
+    $('rngSmooth').value = im.smooth || 0;
+    $('rngSimplify').value = im.simplify == null ? 1 : im.simplify;
+    $('rngPreencher').value = im.preencher || 0;
+    $('rngHist').value = im.histerese || 0;
+    $('inpCm').value = (im.calib && im.calib.cm) ? im.calib.cm : '';
+    $('inpMass').value = (im.mass != null) ? im.mass : '';
+
+    // ajustes da foto
+    const a = im.adj || {};
+    $('adjBright').value = a.bright || 0;
+    $('adjContrast').value = a.contrast || 0;
+    $('adjSat').value = Math.round((a.sat == null ? 1 : a.sat) * 100);
+    $('adjGamma').value = Math.round((a.gamma == null ? 1 : a.gamma) * 100);
+    $('adjWarm').value = a.warm || 0;
+    $('adjLocal').value = a.local || 0;
+    $('adjFlat').value = a.flat || 0;
+    $('adjDenoise').value = a.denoise || 0;
+    $('adjSharp').value = a.sharp || 0;
+
+    // física
+    $('inpGamma').value = im.gammaTinta != null ? im.gammaTinta : '';
+    $('inpVel').value = im.vel != null ? im.vel : '';
+    $('inpComp').value = im.comprBarco != null ? im.comprBarco : '';
+    $('inpGammaAgua').value = App.fisica.gammaAgua;
+    $('inpDs').value = App.fisica.ds;
+
+    const ci = $('clipInfo');
+    if (ci) ci.textContent = App.clipFiltros
+      ? 'Filtros copiados de ' + App.clipFiltros.de + ' — use Colar ou Todas.'
+      : 'Nenhum filtro copiado.';
+
+    renderRegioes(im);
+    renderHistorico(im);
+    const bi = $('btnInvertArea');
+    if (bi) bi.textContent = 'Inverter área: ' + (im.invert ? 'ON' : 'OFF');
+    syncLabels();
+    syncRoiInfo(im);
+    syncCalibOut(im);
+    status();
+  }
+
+  function syncLabels() {
+    $('loVal').textContent = $('rngLo').value + '%';
+    $('hiVal').textContent = $('rngHi').value + '%';
+    $('gamVal').textContent = (parseInt($('rngGamma').value, 10) / 100).toFixed(2).replace('.', ',');
+    const v = parseInt($('rngMinArea').value, 10);
+    $('minAreaVal').textContent = minAreaFromSlider(v).toLocaleString('pt-BR') + ' px²';
+    $('brushVal').textContent = $('rngBrush').value + ' px';
+    $('smoothVal').textContent = $('rngSmooth').value;
+    $('simpVal').textContent = $('rngSimplify').value + ' px';
+    $('preenchVal').textContent = $('rngPreencher').value;
+    $('histVal').textContent = $('rngHist').value;
+    // rótulos dos ajustes da foto
+    $('vBright').textContent = $('adjBright').value;
+    $('vContrast').textContent = $('adjContrast').value;
+    $('vSat').textContent = (parseInt($('adjSat').value, 10) / 100).toFixed(2).replace('.', ',');
+    $('vGamma').textContent = (parseInt($('adjGamma').value, 10) / 100).toFixed(2).replace('.', ',');
+    $('vWarm').textContent = $('adjWarm').value;
+    $('vLocal').textContent = $('adjLocal').value;
+    $('vFlat').textContent = $('adjFlat').value;
+    $('vDenoise').textContent = $('adjDenoise').value;
+    $('vSharp').textContent = $('adjSharp').value;
+  }
+
+  function syncRoiInfo(im) {
+    if (!im) return;
+    const regs = im.regions || [];
+    if (!regs.length) {
+      $('roiInfo').textContent = im.forceFull
+        ? 'Processando a imagem inteira (' + im.src.width + '×' + im.src.height + ').'
+        : 'Nenhuma região — desenhe a primeira para começar.';
+      return;
+    }
+    const nAdd = regs.filter(r => r.op !== 'sub').length;
+    const nSub = regs.length - nAdd;
+    $('roiInfo').textContent = `${nAdd} região(ões) somando` +
+      (nSub ? `, ${nSub} subtraindo` : '') + '.';
+  }
+
+  function syncCalibOut(im) {
+    if (!im || !im.calib || !im.calib.pxPerCm) {
+      $('outScale').textContent = '—';
+      $('outPxDist').textContent = '—';
+      $('calibHint').textContent = 'Clique em dois pontos sobre a trena e informe a distância entre eles.';
+      return;
+    }
+    $('outScale').textContent = Fmt.n(im.calib.pxPerCm, 3) + ' px/cm';
+    $('outPxDist').textContent = Fmt.int(im.calib.pxDist) + ' px = ' + Fmt.n(im.calib.cm, 2) + ' cm';
+    $('calibHint').textContent = 'Escala definida para esta imagem.';
+  }
+
+  /* ---------------- resultados numéricos ---------------- */
+  function showResults(im, res) {
+    const px = pxPerCmOf(im);
+    const m = Core.metrics(res, px, im.mass);
+
+    $('outAreaPx').textContent = Fmt.int(res.areaPx) + ' px';
+    $('outFrag').textContent = res.nFrag;
+    $('outThr').textContent = res.modeloCor
+      ? 'cor (confiança ' + Math.round(res.threshold / 255 * 100) + '%)'
+      : res.threshold + (res.thresholdIsAuto ? ' (Otsu)' : ' (manual)')
+        + (res.histerese > 0 ? ' + hist. ' + res.histerese : '');
+    atualizarInfoComponentes(im, res);   // vale mesmo sem escala definida
+    atualizarFisica(im, res);
+    renderHistorico(im);
+
+    if (m.areaCm2 == null) {
+      $('outAreaCm').textContent = '—';
+      $('outPerim').textContent = Fmt.int(m.perimPx) + ' px';
+      $('outDiam').textContent = '—';
+      $('outDensity').textContent = '—';
+      $('resHint').textContent = 'Sem escala definida: a área em cm² não pode ser calculada. Marque a trena (tecla E).';
+      return;
+    }
+    $('outAreaCm').textContent = Fmt.n(m.areaCm2, 3) + ' cm²';
+    $('outPerim').textContent = Fmt.n(m.perimCm, 3) + ' cm';
+    $('outDiam').textContent = Fmt.n(m.diamCm, 3) + ' cm';
+
+    if (im.mass != null && m.dens != null) {
+      $('outDensity').textContent = Fmt.n(m.dens, 4) + ' mg/cm²';
+      $('resHint').textContent = '';
+    } else {
+      $('outDensity').textContent = '—';
+      $('resHint').textContent = im.mass == null ? 'Informe a massa da gota para obter a densidade de área.' : '';
+    }
+  }
+
+  /**
+   * Mostra quanto o maior fragmento representa da área total. É o indicador
+   * que revela se a medição está pegando o filme inteiro ou um pedaço só —
+   * no experimento a tinta se fragmenta, então 100% costuma ser sinal de que
+   * a seleção está restrita a um componente.
+   */
+  function atualizarInfoComponentes(im, res) {
+    if (!res || !res.conts || !res.conts.length) { $('compInfo').textContent = ''; return; }
+    let maior = 0;
+    for (const c of res.conts) if (c.area > maior) maior = c.area;
+    const pct = res.areaPx > 0 ? Math.round(100 * maior / res.areaPx) : 0;
+    let txt = `Maior fragmento: ${pct}% da área · ${res.nFrag} na conta`;
+    if (im.selectionMode === 'largest') {
+      txt += ' — modo “maior componente”: os outros estão fora da conta.';
+    }
+    $('compInfo').textContent = txt;
+  }
+
+  /* ---------------- barra de status ---------------- */
+  function status() {
+    const im = cur();
+    $('stImg').textContent = im
+      ? `${App.active + 1}/${App.images.length} · ${im.name}`
+      : `0/${App.images.length}`;
+    $('stZoom').textContent = Math.round(App.viewT.scale * 100) + '%';
+    const tips = {
+      pan: 'Mover: arraste · clique num componente para incluir/excluir',
+      roi: 'Recorte: arraste um retângulo sobre a mancha',
+      calib: 'Escala: clique 2 pontos na trena e digite os cm',
+      brush: 'Pincel: arraste para adicionar tinta à máscara',
+      eraser: 'Borracha: arraste para remover da máscara'
+    };
+    $('stTip').textContent = tips[App.tool] || '';
+  }
+
+  function cursorReadout(ix, iy) {
+    $('stCursor').textContent = `${Math.round(ix)}, ${Math.round(iy)} px`;
+  }
+
+  /** Estado "ainda não há recorte": limpa os números e pede o próximo passo. */
+  function showNoRoi() {
+    ['outAreaCm', 'outAreaPx', 'outPerim', 'outDiam', 'outFrag', 'outThr', 'outDensity']
+      .forEach(id => { $(id).textContent = '—'; });
+    $('resHint').textContent = 'Desenhe o recorte (tecla R) sobre a mancha para começar a medir.';
+    const im = cur();
+    if (im && !im.roi) {
+      $('roiInfo').textContent = 'Sem recorte — clique em “Desenhar recorte” e arraste sobre a mancha.';
+    }
+  }
+
+  function setTool(t) {
+    App.tool = t;
+    App.calibPending = null;
+    if (t !== 'lasso') App.lasso = null;   // trocar de ferramenta cancela o laço
+    document.querySelectorAll('#toolbar [data-tool]').forEach(b => {
+      b.classList.toggle('on', b.dataset.tool === t);
+    });
+    const cv = $('canvas');
+    cv.style.cursor = (t === 'pan') ? 'grab' : (t === 'brush' || t === 'eraser') ? 'none' : 'crosshair';
+    status();
+    View.draw();
+  }
+
+  function setView(v) {
+    App.view = v;
+    document.querySelectorAll('#toolbar [data-view]').forEach(b => {
+      b.classList.toggle('on', b.dataset.view === v);
+    });
+    View.draw();
+  }
+
+  return { buildList, markList, syncControls, syncLabels, syncRoiInfo, syncCalibOut,
+           showResults, showNoRoi, status, cursorReadout, setTool, setView,
+           renderRegioes, renderHistorico, atualizarFisica, bind: null };
+})();
+
+
+/* ============================================================================
+   MÓDULO 8 · OPERAÇÕES SOBRE AS IMAGENS
+   ============================================================================ */
+async function selectImage(i) {
+  if (i < 0 || i >= App.images.length) return;
+  App.active = i;
+  App.calibPending = null;
+  App.drag = null;
+  App.frameCache = { key: null, frame: null };
+  App.res = null;
+  App.bitmap = null;
+
+  const im = cur();
+  UI.buildList();
+  UI.syncControls(im);
+  try {
+    if (im.src.kind === 'file') App.bitmap = await Source.fullBitmap(im.src.file);
+  } catch (e) { console.warn(e); }
+  View.fit();
+  await recompute();
+}
+
+async function addFiles(files) {
+  const lista = Array.from(files).filter(f =>
+    /^image\//.test(f.type || '') || /\.(jpe?g|png|webp|bmp|tiff?)$/i.test(f.name || ''));
+  if (!lista.length) { banner('Nenhuma imagem reconhecida nos arquivos arrastados.', 'err', 5000); return; }
+
+  const primeiroNovo = App.images.length;
+  for (let i = 0; i < lista.length; i++) {
+    banner(`Carregando ${i + 1}/${lista.length} · ${lista[i].name}`, 'info', 0);
+    try {
+      const src = await Source.fromFile(lista[i]);
+      const st = newImageState(src);
+      // preset automático apenas quando o nome do arquivo diz a cor;
+      // a sessão carregada, se houver, tem prioridade e sobrescreve depois
+      const pk = presetPorNome(src.name);
+      if (pk) aplicarPreset(st, pk);
+      if (App.pendingSession && App.pendingSession.has(src.name)) {
+        applySessionTo(st, App.pendingSession.get(src.name));
+      }
+      App.images.push(st);
+      UI.buildList();
+    } catch (err) {
+      console.error(err);
+      banner(`Falha ao abrir “${lista[i].name}”: ${err.message}`, 'err', 6000);
+    }
+  }
+  document.getElementById('dropHint').classList.add('hidden');
+  UI.buildList();
+  banner(`${lista.length} imagem(ns) carregada(s).`, 'ok', 2500);
+  if (App.active < 0) await selectImage(0);
+  else await selectImage(App.active);
+  if (App.pendingSession) avisarPendentes();
+}
+
+/** Aplica um pacote de parâmetros salvo na sessão. */
+function applySessionTo(im, p) {
+  if (!p) return;
+  // sessão v2 guarda `regions`; v1 guardava um único `roi`
+  if (Array.isArray(p.regions)) im.regions = p.regions;
+  else if (p.roi) im.regions = [{ x: p.roi.x, y: p.roi.y, w: p.roi.w, h: p.roi.h, op: 'add' }];
+  im.roi = p.roi || null;
+  if (p.adj) im.adj = Object.assign({ bright: 0, contrast: 0, sat: 1, gamma: 1, warm: 0, local: 0, flat: 0, denoise: 0, sharp: 0 }, p.adj);
+  im.channel = p.channel || 'lum';
+  im.lo = Math.max(0, Math.min(99, p.lo != null ? p.lo : 1));
+  im.hi = Math.max(0, Math.min(99, p.hi != null ? p.hi : 99));
+  if (im.hi < im.lo) im.hi = im.lo;
+  im.gamma = p.gamma != null ? p.gamma : 1;
+  im.invert = !!p.invert;
+  im.autoThr = p.autoThr !== false;
+  im.thr = p.thr != null ? p.thr : 128;
+  im.selectionMode = p.selectionMode || 'largest';
+  im.minArea = p.minArea != null ? p.minArea : 200;
+  im.fillHoles = !!p.fillHoles;
+  im.smooth = p.smooth != null ? p.smooth : 0;
+  im.simplify = p.simplify != null ? p.simplify : 1;
+  im.preencher = p.preencher != null ? p.preencher : 0;
+  im.histerese = p.histerese != null ? p.histerese : 0;
+  im.preset = p.preset || null;
+  im.ops = Array.isArray(p.ops) ? p.ops : [];
+  im.strokes = Array.isArray(p.strokes) ? p.strokes : [];
+  im.log = [];
+  im.calib = p.calib || null;
+  im.mass = (p.mass != null) ? p.mass : null;
+  im.gammaTinta = (p.gammaTinta != null) ? p.gammaTinta : null;
+  im.vel = (p.vel != null) ? p.vel : null;
+  im.comprBarco = (p.comprBarco != null) ? p.comprBarco : null;
+  if (im.calib) updateCalib(im);
+}
+
+function avisarPendentes() {
+  if (!App.pendingSession) return;
+  const faltam = Array.from(App.pendingSession.keys())
+    .filter(n => !App.images.some(im => im.name === n));
+  if (!faltam.length) {
+    banner('Sessão restaurada por completo.', 'ok', 3000);
+    App.pendingSession = null;
+  } else {
+    banner(`Sessão carregada — faltam ${faltam.length} arquivo(s): ${faltam.slice(0, 3).join(', ')}${faltam.length > 3 ? '…' : ''}`, 'warn', 0);
+  }
+}
+
+/** Copia pontos e cm da imagem anterior (mesma posição de câmera). */
+function copyCalib() {
+  const i = App.active;
+  if (i <= 0) { banner('Não existe imagem anterior.', 'warn', 2500); return; }
+  const prev = App.images[i - 1], im = App.images[i];
+  if (!prev.calib || !prev.calib.pxPerCm) {
+    banner('A imagem anterior ainda não tem escala definida.', 'warn', 3500); return;
+  }
+  im.calib = JSON.parse(JSON.stringify(prev.calib));
+  updateCalib(im);
+  document.getElementById('inpCm').value = im.calib.cm;
+  UI.syncCalibOut(im);
+  recompute();
+  banner('Escala copiada de “' + prev.name + '”. Confira se a câmera não se moveu.', 'ok', 4000);
+}
+
+/** Processa todas as imagens (usado antes de exportar). */
+async function processAll() {
+  const n = App.images.length;
+  for (let i = 0; i < n; i++) {
+    const im = App.images[i];
+    if (!im.roi && !im.forceFull) {
+      // não processa a foto inteira por acidente: ficaria lento e sem sentido
+      im.last = null;
+      UI.markList();
+      continue;
+    }
+    banner(`Processando ${i + 1}/${n} · ${im.name}`, 'info', 0);
+    try {
+      const roi = im.roi || { x: 0, y: 0, w: im.src.width, h: im.src.height };
+      const frame = await Source.readRegion(im.src, roi);
+      const res = Core.analyze(frame, paramsOf(im));
+      const m = Core.metrics(res, pxPerCmOf(im), im.mass);
+      im.last = Object.assign({}, m, {
+        pxPerCm: pxPerCmOf(im), mass: im.mass,
+        threshold: res.threshold, w: res.roi.w, h: res.roi.h
+      });
+      if (i === App.active) App.res = res;
+    } catch (e) { console.warn('falha em ' + im.name, e); }
+    UI.markList();
+    await new Promise(r => setTimeout(r, 0));
+  }
+  banner('', 'info', 1);
+}
+
+
+/* ============================================================================
+   MÓDULO 9 · EXPORTAÇÃO
+   ============================================================================ */
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 8000);
+}
+
+async function exportCsv() {
+  if (!App.images.length) { banner('Nenhuma imagem carregada.', 'err', 4000); return; }
+  await processAll();
+
+  const sep = ';';   // ponto e vírgula + vírgula decimal: abre direto no Excel pt-BR
+  const cab = ['arquivo', 'escala_px_cm', 'area_px', 'area_cm2', 'perimetro_px',
+               'perimetro_cm', 'diametro_equiv_cm', 'massa_mg', 'densidade_mg_cm2',
+               'gamma_tinta_mN_m', 'delta_gamma_mN_m', 'velocidade_cm_s',
+               'comprimento_cm', 're', 'pe_s', 'delta_mm', 'denoise', 'sharp', 'n_regioes'];
+  const linhas = [cab.join(sep)];
+  let semEscala = 0, semArea = 0;
+
+  for (const im of App.images) {
+    const l = im.last;
+    if (!l) { semArea++; continue; }
+    if (!l.pxPerCm) semEscala++;
+    const f = fisicaValores(im, l.areaCm2);
+    linhas.push([
+      im.name,
+      l.pxPerCm ? Fmt.csv(l.pxPerCm, 3) : '',
+      String(Math.round(l.areaPx)),
+      Fmt.csv(l.areaCm2, 4),
+      String(Math.round(l.perimPx)),
+      Fmt.csv(l.perimCm, 3),
+      Fmt.csv(l.diamCm, 3),
+      l.mass == null ? '' : Fmt.csv(l.mass, 4),
+      Fmt.csv(l.dens, 4),
+      im.gammaTinta == null ? '' : Fmt.csv(im.gammaTinta, 3),
+      Fmt.csv(f.dG, 3),
+      im.vel == null ? '' : Fmt.csv(im.vel, 3),
+      im.comprBarco == null ? '' : Fmt.csv(im.comprBarco, 3),
+      f.Re == null ? '' : f.Re.toExponential(3).replace('.', ','),
+      f.Pes == null ? '' : f.Pes.toExponential(3).replace('.', ','),
+      Fmt.csv(f.delta, 4),
+      String((im.adj && im.adj.denoise) || 0),
+      String((im.adj && im.adj.sharp) || 0),
+      String((im.regions || []).length)
+    ].join(sep));
+  }
+
+  download(new Blob(['\ufeff' + linhas.join('\r\n')], { type: 'text/csv;charset=utf-8' }),
+    'inkbolt_medicoes.csv');
+  banner(`CSV exportado (${linhas.length - 1} linha(s)).` +
+    (semEscala ? ` ${semEscala} imagem(ns) sem escala: área em cm² ficou vazia.` : '') +
+    (semArea ? ` ${semArea} não puderam ser processadas.` : ''),
+    semEscala || semArea ? 'warn' : 'ok', 6000);
+}
+
+/** Exporta a imagem ativa com o contorno, a escala e os números desenhados. */
+async function exportPng() {
+  const im = cur();
+  if (!im) { banner('Nenhuma imagem ativa.', 'err', 3000); return; }
+  if (!App.res) { banner('Aguarde o processamento terminar.', 'warn', 3000); return; }
+  if (im.src.kind !== 'file') { banner('Exportação de imagem disponível apenas para arquivos.', 'warn', 4000); return; }
+
+  const res = App.res;
+  const bmp = await Source.fullBitmap(im.src.file);
+  const W = im.src.width, H = im.src.height;
+  const s = Math.min(1, 2400 / Math.max(W, H));
+
+  const c = document.createElement('canvas');
+  c.width = Math.round(W * s); c.height = Math.round(H * s);
+  const g = c.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(bmp, 0, 0, c.width, c.height);
+
+  g.save();
+  g.scale(s, s);
+
+  // contornos
+  g.lineJoin = 'round';
+  g.lineWidth = Math.max(2, 2.5 / s);
+  g.strokeStyle = 'rgba(34,197,94,1)';
+  const ox = res.ox + res.localRoi.x, oy = res.oy + res.localRoi.y;
+  for (const ct of res.conts) {
+    const p = ct.pts;
+    if (p.length < 6) continue;
+    g.beginPath();
+    for (let i = 0; i < p.length; i += 2) {
+      const x = p[i] + ox, y = p[i + 1] + oy;
+      if (i === 0) g.moveTo(x, y); else g.lineTo(x, y);
+    }
+    g.closePath();
+    g.stroke();
+  }
+
+  // linha de calibração
+  if (im.calib && im.calib.p1 && im.calib.p2) {
+    g.strokeStyle = '#facc15';
+    g.lineWidth = 3 / s;
+    g.beginPath();
+    g.moveTo(im.calib.p1.x, im.calib.p1.y);
+    g.lineTo(im.calib.p2.x, im.calib.p2.y);
+    g.stroke();
+  }
+  g.restore();
+
+  // etiqueta de resultados (em pixels de tela, sem escala)
+  const m = Core.metrics(res, pxPerCmOf(im), im.mass);
+  const txt = [
+    im.name,
+    `área: ${m.areaCm2 == null ? Fmt.int(m.areaPx) + ' px²' : Fmt.n(m.areaCm2, 3) + ' cm²'}`,
+    m.perimCm == null ? '' : `perímetro: ${Fmt.n(m.perimCm, 3)} cm`,
+    m.diamCm == null ? '' : `Ø equiv.: ${Fmt.n(m.diamCm, 3)} cm`,
+    im.calib && im.calib.pxPerCm ? `escala: ${Fmt.n(im.calib.pxPerCm, 3)} px/cm` : 'sem escala',
+    m.dens == null ? '' : `densidade: ${Fmt.n(m.dens, 4)} mg/cm²`
+  ].filter(Boolean);
+
+  const pad = 12, lh = 20;
+  g.font = '600 15px "Segoe UI",sans-serif';
+  const largura = Math.max(...txt.map(t => g.measureText(t).width)) + pad * 2;
+  g.fillStyle = 'rgba(0,0,0,0.72)';
+  g.fillRect(pad, pad, largura, txt.length * lh + pad * 1.4);
+  g.fillStyle = '#e7ecf3';
+  txt.forEach((t, i) => g.fillText(t, pad * 2, pad * 1.9 + i * lh + 4));
+
+  c.toBlob(b => download(b, im.name.replace(/\.[^.]+$/, '') + '_contorno.png'), 'image/png');
+  banner('Imagem com contorno exportada.', 'ok', 3000);
+}
+
+/** Fecha o laço em construção e transforma em região. */
+function fecharLaco() {
+  const im = cur();
+  const L = App.lasso;
+  App.lasso = null;
+  if (!im || !L || L.pts.length < 6) { View.draw(); return; }
+  if (!im.regions) im.regions = [];
+  im.regions.push({ type: 'poly', pts: L.pts.slice(), op: L.op });
+  im.forceFull = false;
+  App.frameCache = { key: null, frame: null };
+  UI.renderRegioes(im);
+  UI.syncRoiInfo(im);
+  recompute();
+  banner(L.op === 'sub' ? 'Laço subtraído da área.' : 'Laço somado à área.', 'ok', 2500);
+}
+
+/** Valores de física derivados da imagem (usado pela UI e pelo CSV).
+ *  Δγ = γ_água − γ_tinta; Re = Uℓ/ν; Pe_s = U·L/D_s; δ ≈ L·Pe_s^(−1/2). */
+/* ------------------------- copiar / colar filtros -------------------------
+   Leva de uma imagem para outra o TRATAMENTO (ajustes de foto + canal +
+   estiramento + limiar + seleção). NÃO leva geometria (regiões) nem dados
+   medidos (escala, massa, γ): esses são de cada imagem.
+   ------------------------------------------------------------------------ */
+function snapshotFiltros(im) {
+  return {
+    adj: Object.assign({}, im.adj),
+    channel: im.channel, lo: im.lo, hi: im.hi, gamma: im.gamma, invert: im.invert,
+    autoThr: im.autoThr, thr: im.thr,
+    selectionMode: im.selectionMode, minArea: im.minArea, fillHoles: im.fillHoles,
+    smooth: im.smooth || 0, simplify: im.simplify == null ? 1 : im.simplify,
+    preencher: im.preencher || 0, histerese: im.histerese || 0,
+    preset: im.preset
+  };
+}
+
+function aplicarFiltros(im, f) {
+  if (!im || !f) return false;
+  im.adj = Object.assign(
+    { bright: 0, contrast: 0, sat: 1, gamma: 1, warm: 0, local: 0, flat: 0, denoise: 0, sharp: 0 },
+    f.adj || {});
+  im.channel = f.channel || 'lum';
+  im.lo = Math.max(0, Math.min(99, f.lo != null ? f.lo : 1));
+  im.hi = Math.max(0, Math.min(99, f.hi != null ? f.hi : 99));
+  if (im.hi < im.lo) im.hi = im.lo;
+  im.gamma = f.gamma != null ? f.gamma : 1;
+  im.invert = !!f.invert;
+  im.autoThr = (f.autoThr !== false);
+  im.thr = f.thr != null ? f.thr : 150;
+  im.selectionMode = f.selectionMode || 'area';
+  im.minArea = f.minArea != null ? f.minArea : 500;
+  im.fillHoles = !!f.fillHoles;
+  im.smooth = f.smooth != null ? f.smooth : 0;
+  im.simplify = f.simplify != null ? f.simplify : 1;
+  im.preencher = f.preencher != null ? f.preencher : 0;
+  im.histerese = f.histerese != null ? f.histerese : 0;
+  im.preset = f.preset || null;
+  return true;
+}
+
+function fisicaValores(im, areaCm2) {
+  const NU = 1.0e-6;
+  const gAgua = (App.fisica && App.fisica.gammaAgua > 0) ? App.fisica.gammaAgua : 72.3;
+  const g = (im && im.gammaTinta > 0) ? im.gammaTinta : null;
+  const dG = (g == null) ? null : gAgua - g;
+  const U = (im && im.vel > 0) ? im.vel / 100 : null;               // cm/s → m/s
+  const L = (im && im.comprBarco > 0) ? im.comprBarco / 200 : null; // ℓ cm → L = ℓ/2 (m)
+  const ds = (App.fisica && App.fisica.ds > 0) ? App.fisica.ds : null;
+  let Re = null, Pes = null, delta = null;
+  if (U && L) {
+    Re = (U * 2 * L) / NU;
+    if (ds) { Pes = (U * L) / ds; delta = (L / Math.sqrt(Pes)) * 1000; }  // m → mm
+  }
+  const dens = (im && im.mass > 0 && areaCm2 > 0) ? im.mass / areaCm2 : null;
+  return { dG, dens, Re, Pes, delta };
+}
+
+function saveSession() {
+  if (!App.images.length) { banner('Nenhuma imagem para salvar.', 'err', 4000); return; }
+  const dados = {
+    app: 'inkbolt-medidor', v: 2,
+    savedAt: new Date().toISOString(),
+    active: App.active,
+    fisica: { gammaAgua: App.fisica.gammaAgua, ds: App.fisica.ds },
+    clip: App.clipFiltros,
+    images: App.images.map(im => ({
+      name: im.name,
+      roi: im.roi,
+      regions: im.regions,
+      adj: im.adj,
+      channel: im.channel, lo: im.lo, hi: im.hi, gamma: im.gamma, invert: im.invert,
+      autoThr: im.autoThr, thr: im.thr,
+      selectionMode: im.selectionMode, minArea: im.minArea, fillHoles: im.fillHoles,
+      smooth: im.smooth || 0, simplify: im.simplify == null ? 1 : im.simplify,
+      preencher: im.preencher || 0, histerese: im.histerese || 0,
+      preset: im.preset,
+      ops: im.ops, strokes: im.strokes, calib: im.calib, mass: im.mass,
+      gammaTinta: im.gammaTinta, vel: im.vel, comprBarco: im.comprBarco
+    }))
+  };
+  download(new Blob([JSON.stringify(dados, null, 1)], { type: 'application/json' }),
+    'inkbolt-sessao.json');
+  banner('Sessão salva. Para continuar, carregue este JSON e depois as mesmas imagens.', 'ok', 6000);
+}
+
+async function loadSession(file) {
+  try {
+    const dados = JSON.parse(await file.text());
+    if (!dados || !Array.isArray(dados.images)) throw new Error('o arquivo não parece uma sessão do Ink Bolt');
+    App.pendingSession = new Map();
+    if (dados.fisica) {
+      if (dados.fisica.gammaAgua > 0) App.fisica.gammaAgua = dados.fisica.gammaAgua;
+      App.fisica.ds = dados.fisica.ds > 0 ? dados.fisica.ds : App.fisica.ds;
+    }
+    if (dados.clip && dados.clip.params) App.clipFiltros = dados.clip;
+    for (const e of dados.images) if (e && e.name) App.pendingSession.set(e.name, e);
+
+    let aplicadas = 0;
+    for (const im of App.images) {
+      if (App.pendingSession.has(im.name)) { applySessionTo(im, App.pendingSession.get(im.name)); aplicadas++; }
+    }
+    UI.buildList();
+    if (aplicadas && App.active >= 0) {
+      App.frameCache = { key: null, frame: null };
+      UI.syncControls(cur());
+      await recompute();
+    }
+    banner(`Sessão carregada (${dados.images.length} imagem(ns)).` +
+      (aplicadas ? ` ${aplicadas} aplicada(s) nas já abertas.` : ''), 'ok', 0);
+    avisarPendentes();
+  } catch (e) {
+    banner('Falha ao ler a sessão: ' + e.message, 'err', 7000);
+  }
+}
+
+
+/* ============================================================================
+   MÓDULO 10 · LIGAÇÕES DE INTERFACE E INICIALIZAÇÃO
+   ============================================================================ */
+function toggleHelp(force) {
+  const el = document.getElementById('help');
+  const aberto = el.classList.contains('open');
+  el.classList.toggle('open', force != null ? force : !aberto);
+}
+
+(function init() {
+  const $ = id => document.getElementById(id);
+  // Versão do arquivo. Se mudar o código, atualize esta constante, o campo
+  // `versao` do MANUAL-CODIGO.md e o histórico (seção 12) do mesmo manual.
+  const VERSAO = '1.13.0';
+
+  // ---------- arquivos ----------
+  const fi = $('fileInput');
+  $('btnAdd').onclick = () => fi.click();
+  fi.onchange = () => { if (fi.files.length) addFiles(fi.files); fi.value = ''; };
+
+  const si = $('sessionInput');
+  $('btnSession').onclick = () => si.click();
+  si.onchange = () => { if (si.files.length) loadSession(si.files[0]); si.value = ''; };
+
+  $('btnSave').onclick = saveSession;
+  $('btnCsv').onclick = exportCsv;
+  $('btnPng').onclick = exportPng;
+  $('btnHelp').onclick = () => toggleHelp(true);
+  $('btnHelpClose').onclick = () => toggleHelp(false);
+  $('help').onclick = e => { if (e.target.id === 'help') toggleHelp(false); };
+
+  // ---------- ferramentas e modos de visualização ----------
+  document.querySelectorAll('#toolbar [data-tool]').forEach(b => {
+    b.onclick = () => UI.setTool(b.dataset.tool);
+  });
+  document.querySelectorAll('#toolbar [data-view]').forEach(b => {
+    b.onclick = () => UI.setView(b.dataset.view);
+  });
+  $('btnFit').onclick = () => View.fit();
+  $('btn1x').onclick = () => View.zoomTo(1, null);
+
+  // ---------- seção 1: regiões ----------
+  $('btnRoiStart').onclick = () => { App.amostraRole = null; App.roiOp = 'add'; UI.setTool('roi'); };
+  $('btnRoiSub').onclick = () => {
+    App.amostraRole = null;
+    App.roiOp = 'sub';
+    UI.setTool('roi');
+    banner('Arraste para SUBTRAIR uma região da área (ou segure Alt).', 'info', 3500);
+  };
+  $('btnLassoAdd').onclick = () => {
+    App.amostraRole = null;
+    App.roiOp = 'add';
+    UI.setTool('lasso');
+    banner('Laço: clique nos vértices do contorno. Duplo clique (ou no 1º ponto) fecha.', 'info', 5000);
+  };
+  $('btnLassoSub').onclick = () => {
+    App.amostraRole = null;
+    App.roiOp = 'sub';
+    UI.setTool('lasso');
+    banner('Laço SUBTRAINDO: clique nos vértices; duplo clique fecha.', 'info', 5000);
+  };
+  $('btnAmostraPos').onclick = () => {
+    App.amostraRole = 'pos';
+    App.roiOp = 'add';
+    UI.setTool('roi');
+    banner('Arraste uma caixa sobre a TINTA — essa cor passa a ser somada.', 'info', 5500);
+  };
+  $('btnAmostraNeg').onclick = () => {
+    App.amostraRole = 'neg';
+    App.roiOp = 'add';
+    UI.setTool('roi');
+    banner('Arraste uma caixa sobre o que NÃO é tinta (fundo, sombra, trena).', 'info', 5500);
+  };
+  $('btnRoiClear').onclick = () => {
+    const im = cur(); if (!im) return;
+    im.regions = [];
+    im.roi = null;
+    im.forceFull = false;
+    App.frameCache = { key: null, frame: null };
+    UI.renderRegioes(im);
+    UI.syncRoiInfo(im);
+    recompute();
+    banner('Todas as regiões foram removidas.', 'info', 2500);
+  };
+
+  // Descarta caches e refaz a conta do zero. Serve de saída de emergência:
+  // se um buffer ficou com dimensão errada ou o recorte parece "velho",
+  // isto força releitura do JPEG e nova segmentação.
+  $('btnAtualizar').onclick = async () => {
+    const im = cur();
+    if (!im) { banner('Nenhuma imagem ativa.', 'warn', 2500); return; }
+    App.frameCache = { key: null, frame: null };
+    if (im.src) { im.src.bmp = null; im.src.bitmap = null; }   // descarta bitmap decodificado
+    const t0 = performance.now();
+    await recompute();
+    const ms = Math.round(performance.now() - t0);
+    banner(App.res
+      ? `Cálculo refeito em ${ms} ms.`
+      : 'Sem região definida — desenhe uma região para calcular.',
+      App.res ? 'ok' : 'warn', 3000);
+  };
+  $('btnRoiFull').onclick = () => {
+    const im = cur(); if (!im) return;
+    im.roi = null;
+    im.forceFull = true;
+    App.frameCache = { key: null, frame: null };
+    banner('Processando a foto inteira — em 18 MP isso leva alguns segundos…', 'info', 0);
+    recompute();
+  };
+
+  // ---------- seção 2: cinza e contraste ----------
+  $('selChannel').onchange = () => { const im = cur(); if (!im) return; im.channel = $('selChannel').value; recompute(); };
+
+  // ---------- preset por tinta ----------
+  $('selPreset').onchange = () => {
+    const im = cur(); if (!im) return;
+    const k = $('selPreset').value;
+    if (!k) { im.preset = null; return; }
+    aplicarPreset(im, k);
+    UI.syncControls(im);
+    recompute();
+    banner(`Preset “${PRESETS[k].rotulo}” aplicado. Confira o limiar na vista Sobreposição.`, 'ok', 4500);
+  };
+  $('btnPresetAll').onclick = async () => {
+    const k = $('selPreset').value;
+    if (!k) { banner('Escolha um preset antes de aplicar a todas.', 'warn', 3500); return; }
+    if (!App.images.length) { banner('Nenhuma imagem carregada.', 'err', 3000); return; }
+    for (const im of App.images) aplicarPreset(im, k);
+    UI.syncControls(cur());
+    await processAll();
+    await recompute();
+    banner(`Preset “${PRESETS[k].rotulo}” aplicado em ${App.images.length} imagem(ns). ` +
+      `Use isto num lote da MESMA tinta — misturar cores no lote dá área errada.`, 'ok', 6000);
+  };
+  $('rngLo').oninput = () => {
+    const im = cur(); if (!im) return;
+    im.lo = +$('rngLo').value;
+    // não deixa cruzar: empurra o máximo junto (lo ≤ hi sempre)
+    if (im.lo > im.hi) { im.hi = im.lo; $('rngHi').value = im.hi; }
+    UI.syncLabels(); schedule();
+  };
+  $('rngHi').oninput = () => {
+    const im = cur(); if (!im) return;
+    im.hi = +$('rngHi').value;
+    if (im.hi < im.lo) { im.lo = im.hi; $('rngLo').value = im.lo; }
+    UI.syncLabels(); schedule();
+  };
+  $('rngGamma').oninput = () => { const im = cur(); if (!im) return; im.gamma = (+$('rngGamma').value) / 100; UI.syncLabels(); schedule(); };
+  $('chkInvert').onchange = () => { const im = cur(); if (!im) return; im.invert = $('chkInvert').checked; UI.syncControls(im); recompute(); };
+  $('btnInvertArea').onclick = () => {
+    const im = cur(); if (!im) return;
+    im.invert = !im.invert;
+    UI.syncControls(im);
+    recompute();
+    banner(im.invert
+      ? 'Agora entra na conta a área ESCURA (canal abaixo do limiar).'
+      : 'Agora entra na conta a área CLARA (canal acima do limiar).', 'ok', 3500);
+  };
+
+  // ---------- duplo clique num deslizador volta ao padrão ----------
+  document.querySelectorAll('input[type=range]').forEach(el => {
+    el.title = (el.title ? el.title + ' · ' : '') + 'duplo clique = valor padrão';
+    el.addEventListener('dblclick', () => {
+      el.value = el.defaultValue;
+      el.dispatchEvent(new Event('input'));
+      el.dispatchEvent(new Event('change'));
+    });
+  });
+
+  // ---------- ajustes da foto (antes do canal) ----------
+  /**
+   * Preview imediato: aplica os ajustes na foto em cache e redesenha, sem
+   * refazer segmentação. O recálculo completo vem depois, pelo schedule().
+   * É o que faz o slider responder na hora, mesmo em foto de 18 MP.
+   */
+  function previewAjustes(im) {
+    const fc = App.frameCache;
+    if (!fc || !fc.frame) return;
+    if (!Core.adjAtivo(im.adj)) { View.showAdjPreview(null, 0, 0); return; }
+    const rgb = Core.applyPhotoAdj(fc.frame.data, fc.frame.width, fc.frame.height, im.adj);
+    View.showAdjPreview(rgb, fc.frame.width, fc.frame.height);
+  }
+
+  const bindAdj = (id, campo, emPorcento) => {
+    $(id).oninput = () => {
+      const im = cur(); if (!im) return;
+      const v = parseInt($(id).value, 10);
+      if (!im.adj) im.adj = { bright: 0, contrast: 0, sat: 1, gamma: 1, warm: 0, local: 0, flat: 0, denoise: 0, sharp: 0 };
+      im.adj[campo] = emPorcento ? v / 100 : v;
+      UI.syncLabels();
+      previewAjustes(im);   // resposta imediata, sem segmentar
+      schedule();           // segmentação completa logo depois
+    };
+  };
+  bindAdj('adjBright', 'bright', false);
+  bindAdj('adjContrast', 'contrast', false);
+  bindAdj('adjSat', 'sat', true);
+  bindAdj('adjGamma', 'gamma', true);
+  bindAdj('adjWarm', 'warm', false);
+  bindAdj('adjLocal', 'local', false);
+  bindAdj('adjFlat', 'flat', false);
+  bindAdj('adjDenoise', 'denoise', false);
+  bindAdj('adjSharp', 'sharp', false);
+  $('btnAdjReset').onclick = () => {
+    const im = cur(); if (!im) return;
+    im.adj = { bright: 0, contrast: 0, sat: 1, gamma: 1, warm: 0, local: 0, flat: 0, denoise: 0, sharp: 0 };
+    UI.syncControls(im);
+    recompute();
+    banner('Ajustes da foto zerados.', 'info', 2000);
+  };
+
+  // ---------- copiar / colar filtros entre imagens ----------
+  $('btnCopiarFiltros').onclick = () => {
+    const im = cur(); if (!im) return;
+    App.clipFiltros = { de: im.name, params: snapshotFiltros(im) };
+    UI.syncControls(im);
+    banner(`Filtros copiados de ${im.name}. Use Colar ou Todas.`, 'ok', 3500);
+  };
+  $('btnColarFiltros').onclick = async () => {
+    const im = cur(); if (!im) return;
+    if (!App.clipFiltros) { banner('Copie os filtros de uma imagem primeiro.', 'warn', 3000); return; }
+    aplicarFiltros(im, App.clipFiltros.params);
+    App.frameCache = { key: null, frame: null };
+    UI.syncControls(im);
+    await recompute();
+    banner(`Filtros de ${App.clipFiltros.de} aplicados em ${im.name}.`, 'ok', 3500);
+  };
+  $('btnColarTodas').onclick = async () => {
+    if (!App.clipFiltros) { banner('Copie os filtros de uma imagem primeiro.', 'warn', 3000); return; }
+    if (!App.images.length) { banner('Nenhuma imagem carregada.', 'err', 3000); return; }
+    for (const im of App.images) aplicarFiltros(im, App.clipFiltros.params);
+    App.frameCache = { key: null, frame: null };
+    UI.syncControls(cur());
+    await processAll();
+    await recompute();
+    banner(`Filtros de ${App.clipFiltros.de} aplicados em ${App.images.length} imagem(ns).`, 'ok', 4000);
+  };
+
+  // ---------- importar tabela de massas ----------
+  $('btnMassas').onclick = () => $('fileMassas').click();
+  $('fileMassas').onchange = async (ev) => {
+    const f = ev.target.files[0];
+    if (!f) return;
+    try {
+      const txt = await f.text();
+      const mapa = new Map();
+      for (const linha of txt.split(/\r?\n/)) {
+        if (!linha.trim()) continue;
+        const partes = linha.split(/[;,\t]/);
+        if (partes.length < 2) continue;
+        const nome = partes[0].trim().replace(/^"|"$/g, '');
+        const massa = parseFloat(partes[1].replace(',', '.').replace(/^"|"$/g, ''));
+        if (!nome || !isFinite(massa)) continue;      // cabeçalho cai aqui
+        mapa.set(nome.toLowerCase(), massa);
+      }
+      let aplicadas = 0;
+      for (const im of App.images) {
+        const m = mapa.get(im.name.toLowerCase());
+        if (m != null) { im.mass = m; aplicadas++; }
+      }
+      UI.syncControls(cur());
+      await recompute();
+      banner(aplicadas
+        ? `Massas importadas: ${aplicadas} de ${App.images.length} imagem(ns).`
+        : 'Nenhum nome do CSV coincide com as imagens carregadas.', aplicadas ? 'ok' : 'warn', 5000);
+    } catch (err) {
+      banner('Não consegui ler o CSV: ' + err.message, 'err', 5000);
+    }
+    ev.target.value = '';
+  };
+
+  // ---------- física ----------
+  const bindFis = (id, campo) => {
+    $(id).oninput = () => {
+      const im = cur(); if (!im) return;
+      const v = parseFloat($(id).value);
+      im[campo] = (isFinite(v) && v > 0) ? v : null;
+      UI.atualizarFisica(im, App.res);
+    };
+  };
+  bindFis('inpGamma', 'gammaTinta');
+  bindFis('inpVel', 'vel');
+  bindFis('inpComp', 'comprBarco');
+  $('inpGammaAgua').oninput = () => {
+    const v = parseFloat($('inpGammaAgua').value);
+    App.fisica.gammaAgua = (isFinite(v) && v > 0) ? v : 72.3;
+    UI.atualizarFisica(cur(), App.res);
+  };
+  $('inpDs').oninput = () => {
+    const v = parseFloat($('inpDs').value);
+    App.fisica.ds = (isFinite(v) && v > 0) ? v : null;
+    UI.atualizarFisica(cur(), App.res);
+  };
+
+  // ---------- seção 3: binarização ----------
+  $('chkOtsu').onchange = () => {
+    const im = cur(); if (!im) return;
+    im.autoThr = $('chkOtsu').checked;
+    $('rngThr').disabled = im.autoThr;
+    if (!im.autoThr && App.res) { im.thr = App.res.thresholdAuto; $('rngThr').value = im.thr; }
+    recompute();
+  };
+  $('rngThr').oninput = () => {
+    const im = cur(); if (!im) return;
+    im.thr = +$('rngThr').value;
+    $('thrVal').textContent = im.thr;
+    schedule();
+  };
+
+  // ---------- seção 4: componentes e edições ----------
+  $('selMode').onchange = () => {
+    const im = cur(); if (!im) return;
+    im.selectionMode = $('selMode').value;
+    $('minAreaField').style.display = im.selectionMode === 'area' ? '' : 'none';
+    recompute();
+  };
+  $('rngMinArea').oninput = () => {
+    const im = cur(); if (!im) return;
+    im.minArea = minAreaFromSlider(parseInt($('rngMinArea').value, 10));
+    UI.syncLabels();
+    schedule();
+  };
+  $('chkFill').onchange = () => { const im = cur(); if (!im) return; im.fillHoles = $('chkFill').checked; recompute(); };
+  $('rngSmooth').oninput = () => {
+    const im = cur(); if (!im) return;
+    im.smooth = +$('rngSmooth').value;
+    UI.syncLabels(); schedule();
+  };
+  $('rngSimplify').oninput = () => {
+    const im = cur(); if (!im) return;
+    im.simplify = +$('rngSimplify').value;
+    UI.syncLabels(); schedule();
+  };
+  $('rngPreencher').oninput = () => {
+    const im = cur(); if (!im) return;
+    im.preencher = +$('rngPreencher').value;
+    UI.syncLabels(); schedule();
+  };
+  $('rngHist').oninput = () => {
+    const im = cur(); if (!im) return;
+    im.histerese = +$('rngHist').value;
+    UI.syncLabels(); schedule();
+  };
+  $('rngBrush').oninput = () => { UI.syncLabels(); View.draw(); };
+  $('btnUndo').onclick = () => Tools.undo();
+  $('btnClearEdits').onclick = () => {
+    const im = cur(); if (!im) return;
+    im.ops = []; im.strokes = []; im.log = [];
+    recompute();
+    banner('Edições manuais removidas (pincel, borracha e cliques).', 'info', 3000);
+  };
+
+  // ---------- seção 5: escala ----------
+  $('btnCalibStart').onclick = () => UI.setTool('calib');
+  $('btnCalibCopy').onclick = copyCalib;
+  $('btnCalibClear').onclick = () => {
+    const im = cur(); if (!im) return;
+    im.calib = null; App.calibPending = null;
+    UI.syncCalibOut(im);
+    recompute();
+    banner('Escala desta imagem removida.', 'info', 2500);
+  };
+  $('inpCm').oninput = () => {
+    const im = cur(); if (!im || !im.calib) return;
+    const v = parseFloat($('inpCm').value);
+    im.calib.cm = isFinite(v) ? v : 0;
+    updateCalib(im);
+    UI.syncCalibOut(im);
+    if (im.calib.pxPerCm) { banner('', 'info', 1); schedule(); }
+  };
+
+  // ---------- seção 6: resultados ----------
+  $('inpMass').oninput = () => {
+    const im = cur(); if (!im) return;
+    const v = parseFloat($('inpMass').value);
+    im.mass = isFinite(v) ? v : null;
+    if (App.res) UI.showResults(im, App.res);
+    if (im.last) { im.last.mass = im.mass; im.last.dens = (im.mass != null && App.res) ? Core.metrics(App.res, pxPerCmOf(im), im.mass).dens : null; }
+  };
+
+  // ---------- canvas ----------
+  const cv = $('canvas');
+  cv.addEventListener('pointerdown', Tools.onDown);
+  cv.addEventListener('pointermove', Tools.onMove);
+  cv.addEventListener('pointerup', Tools.onUp);
+  cv.addEventListener('pointercancel', Tools.onUp);
+  cv.addEventListener('pointerleave', () => { App.pointerScreen = null; if (!App.drag) View.draw(); });
+  cv.addEventListener('contextmenu', e => e.preventDefault());
+  cv.addEventListener('wheel', e => {
+    if (!cur()) return;
+    e.preventDefault();
+    const r = cv.getBoundingClientRect();
+    const f = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+    View.zoomTo(App.viewT.scale * f, [e.clientX - r.left, e.clientY - r.top]);
+  }, { passive: false });
+
+  // ---------- arrastar e soltar ----------
+  ['dragenter', 'dragover'].forEach(ev => window.addEventListener(ev, e => {
+    e.preventDefault(); e.dataTransfer.dropEffect = 'copy';
+  }));
+  window.addEventListener('drop', e => {
+    e.preventDefault();
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+      addFiles(e.dataTransfer.files);
+    }
+  });
+
+  // ---------- teclado ----------
+  window.addEventListener('keydown', e => {
+    const t = e.target;
+    const digitando = t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA');
+    if (digitando) {
+      // Esc/Enter devolvem o foco à imagem, senão os atalhos ficariam
+      // suspensos depois de digitar a escala ou a massa.
+      if (e.key === 'Escape' || e.key === 'Enter') t.blur();
+      return;
+    }
+
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); Tools.undo(); return; }
+
+    switch (e.key) {
+      case 'r': case 'R': UI.setTool('roi'); break;
+      case 'e': case 'E': UI.setTool('calib'); break;
+      case 'b': case 'B': UI.setTool('brush'); break;
+      case 'x': case 'X': UI.setTool('eraser'); break;
+      case 'v': case 'V': UI.setTool('pan'); break;
+      case '1': UI.setView('orig'); break;
+      case '2': UI.setView('gray'); break;
+      case '3': UI.setView('bin'); break;
+      case '4': UI.setView('over'); break;
+      case '0': View.fit(); break;
+      case 'f': case 'F': View.zoomTo(1, null); break;
+      case '+': case '=': View.zoomTo(App.viewT.scale * 1.25, null); break;
+      case '-': case '_': View.zoomTo(App.viewT.scale / 1.25, null); break;
+      case 'ArrowRight': e.preventDefault(); selectImage(App.active + 1); break;
+      case 'ArrowLeft': e.preventDefault(); selectImage(App.active - 1); break;
+      case 'l': case 'L': UI.setTool('lasso'); break;
+      case 'i': case 'I':
+        if (cur()) { cur().invert = !cur().invert; UI.syncControls(cur()); recompute(); }
+        break;
+      case 'Enter': if (App.lasso) { fecharLaco(); e.preventDefault(); } break;
+      case 'c': case 'C': copyCalib(); break;
+      case 'Escape':
+        // cancela o laço em construção, o 1º ponto da escala ou um arrasto
+        if (App.lasso) {
+          App.lasso = null;
+          View.draw();
+          banner('Laço cancelado.', 'info', 2000);
+        } else if (App.calibPending) {
+          App.calibPending = null;
+          View.draw();
+          banner('Calibração cancelada.', 'info', 2000);
+        } else if (App.drag) {
+          App.drag = null;
+          View.draw();
+        }
+        break;
+      case 'h': case 'H': case '?': toggleHelp(); break;
+      case ' ': App.spaceDown = true; e.preventDefault(); break;
+    }
+  });
+  window.addEventListener('keyup', e => { if (e.key === ' ') App.spaceDown = false; });
+
+  // ---------- redimensionamento ----------
+  if (window.ResizeObserver) {
+    new ResizeObserver(() => View.resize()).observe(document.getElementById('canvasWrap'));
+  }
+  window.addEventListener('resize', () => View.resize());
+
+  // ---------- estado inicial ----------
+  UI.setTool('pan');
+  UI.setView('over');
+  UI.syncLabels();
+  UI.status();
+  View.resize();
+  $('thrVal').textContent = '—';
+  $('versaoApp').textContent = 'versão ' + VERSAO;
+
+  // API exposta para depuração e testes automatizados
+  window.INK = { versao: VERSAO, Core, App, View, UI, Source, selectImage, addFiles,
+                 recompute, exportCsv, saveSession, copyCalib, processAll, fecharLaco };
+})();
+
+</script>
+</body>
+</html>
